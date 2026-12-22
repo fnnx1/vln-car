@@ -61,7 +61,15 @@ impl State {
         }
     }
     fn stop(&mut self, msg: &str) {
+        let active = self.motor.is_some();
         self.halt();
+        if active {
+            eprintln!(
+                "floor stop t={:.3} steps={} reason={msg}",
+                now(),
+                self.steps
+            );
+        }
         self.lease = 0.;
         self.turn = None;
         self.goal = None;
@@ -171,7 +179,7 @@ impl State {
         if self.motor.is_none() {
             self.motor = Some(
                 Command::new("./motor")
-                    .args(["--smooth", &self.port])
+                    .args(["--floor-guarded", &self.port])
                     .stdin(Stdio::piped())
                     .spawn()?,
             );
@@ -214,6 +222,13 @@ impl State {
     fn brake(&mut self) {
         self.halt();
         self.planner.pause(now());
+        eprintln!(
+            "floor brake t={:.3} steps={} inliers={} xy={:?}",
+            now(),
+            self.steps,
+            self.valid,
+            self.goal
+        );
     }
     fn apply(&mut self, f: Arc<Frame>, (p, n, wide): (Pos, i32, bool)) {
         let t = now();
@@ -223,11 +238,11 @@ impl State {
         }
         self.wide = wide;
         if n <= 0 {
+            self.valid = 0;
             if self.motor.is_some() {
                 self.brake()
             }
             self.misses += 1;
-            self.valid = 0;
             if self.misses > 6 {
                 self.stop("重匹配失败")
             } else {

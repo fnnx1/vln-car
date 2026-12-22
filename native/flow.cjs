@@ -38,7 +38,7 @@ async function main(){
  assert.equal((await request('/',{op:'stop'},false))[0],403)
  assert.equal((await request('/views.zip',null,false))[0],403)
  await send('target',{seq:(await get('/frame')).seq,p:[305,280]},true)
- for(const [dir,p,first] of [['l',null,[-3,-3,-3,-3]],['r',null,[3,3,3,3]],[null,[305,411],[3,-3,3,-3]],[null,[10,479],[-3,-3,-3,-3]],[null,[638,479],[3,3,3,3]]]){
+ for(const [dir,p,first] of [['l',null,[-1,-1,-1,-1]],['r',null,[1,1,1,1]],[null,[305,411],[1,-1,1,-1]],[null,[10,479],[-1,-1,-1,-1]],[null,[638,479],[1,1,1,1]]]){
   serial=''
   const frame=await get('/frame')
   if(dir)await send('turn',{id:frame.id,dir})
@@ -56,7 +56,7 @@ async function main(){
   if(dir==='r')await wait(520)
   else await send('stop')
   await wait(60)
-  assert(serial.endsWith(stop))
+  assert(serial.endsWith(stop.repeat(3)))
   await send('hold',tick,true)
   assert.equal((await get('/frame')).xy,null)
   await wait(550)

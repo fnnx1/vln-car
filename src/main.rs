@@ -1,3 +1,4 @@
+mod guarded;
 mod smooth;
 use std::{
     fs::{File, OpenOptions},
@@ -95,6 +96,11 @@ impl Drop for Bus {
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let smooth = matches!(args.as_slice(),[flag,_] if flag=="--smooth");
+    if let [flag, path] = args.as_slice() {
+        if flag == "--floor-guarded" {
+            return guarded::run(path);
+        }
+    }
     let pulse = match args.as_slice() {
         [flag, _, action] if flag == "--point" => match action.as_str() {
             "w" => Some(vln_car::drive(150, 0)),
