@@ -1,9 +1,9 @@
 #!/bin/bash
 # Run from a staged, versioned directory on Z1 through sudo. No Python.
-# "verify" never opens the serial port or camera. Restore base on exit.
+# "verify" or "score" never opens the serial port or camera. Restore base on exit.
 set -euo pipefail
 cd "$(dirname "$0")"
-case "${1:-}" in verify|floor) ;; *) exit 2;; esac
+case "${1:-}" in verify|floor|score) ;; *) exit 2;; esac
 test "$(id -u)" = 0
 test -n "${SUDO_UID:-}" && test "$SUDO_UID" != 0 || exit 1
 exec 9>/run/vln-corners.lock
@@ -19,7 +19,13 @@ test "$(cat "$mgr/state")" = operating
 awk '$1=="fclk0" && $2>0 && $5>0 && $5<=100000000 {ok=1} END {exit !ok}' /sys/kernel/debug/clk/clk_summary
 sha256sum --check SHA256SUMS
 test -f 915.jpg && test -f 960.jpg
-test -x ./floor && test -x ./motor && test -x ./replay
+image=corners.bin
+if [ "$1" = score ]; then
+ image=score.bin
+else
+ test -x ./floor && test -x ./motor || exit 1
+fi
+test -x ./replay
 ./replay [0-9]*.jpg
 load(){
  echo 0 >"$mgr/flags"
@@ -28,13 +34,13 @@ load(){
 }
 fw=$(mktemp /lib/firmware/vln-corners.XXXXXXXX)
 trap 'load base.bin && unlink "$fw"' EXIT
-cat corners.bin >"$fw"
-cmp corners.bin "$fw"
+cat "$image" >"$fw"
+cmp "$image" "$fw"
 load "${fw##*/}"
 export VLN_PL_SESSION=9
 PL=check ./replay [0-9]*.jpg
 PL=bench ./replay [0-9]*.jpg
-if [ "$1" = verify ]; then
+if [ "$1" != floor ]; then
  ./corners [0-9]*.jpg
 fi
 if [ "$1" = floor ]; then

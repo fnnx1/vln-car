@@ -74,7 +74,10 @@ extern "C" int upright(unsigned char *jpg, int len, unsigned char *dst,
 }
 
 constexpr int N = 316 * 85 * 3;
-#ifdef BOARD
+#ifdef FUSED_SCORE
+#include "score/model.hpp"
+extern "C" int *dma_score(const unsigned char *);
+#elif defined(BOARD)
 extern "C" int *dma_tensor(const unsigned char *);
 #endif
 // Integer reference for the PL. Only the mask plus a one-pixel NMS halo
@@ -109,18 +112,34 @@ static Mat tensor_score(const int *p) {
   }
   return s;
 }
+#ifdef CROPPED_REPLAY
+#include "cropped.hpp"
+#endif
 static Mat score(const Mat &im, int backend) {
   static int ref[N];
   int *p = ref;
   if (backend == 1 || backend == 3)
+#ifdef CROPPED_REPLAY
+    cropped(im, ref);
+#else
     tensor(im, ref);
+#endif
 #ifdef BOARD
   if (backend >= 2) {
+#ifdef FUSED_SCORE
+    p = dma_score(im.data);
+    if (!p)
+      throw runtime_error("DMA score");
+    if (backend == 3)
+      check_fixed(p, ref);
+    return unpack(p);
+#else
     p = dma_tensor(im.data);
     if (!p)
       throw runtime_error("DMA");
     if (backend == 3 && memcmp(p, ref, sizeof(ref)))
       throw runtime_error("PL tensor mismatch");
+#endif
   }
 #endif
   return tensor_score(p);

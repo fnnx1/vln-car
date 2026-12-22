@@ -8,36 +8,14 @@ static double us(Clock::time_point start) {
   return chrono::duration<double, micro>(Clock::now() - start).count();
 }
 
-// Stronger ARM control: Sobel on only the 88 real rows, separable sliding
-// box sum. REFLECT_101 supplies y=240. No need for upper border at y=152.
-static void cropped(const Mat &im, int *out) {
-  Mat dx, dy;
-  Mat roi = im.rowRange(152, 240);
-  Sobel(roi, dx, CV_16S, 1, 0);
-  Sobel(roi, dy, CV_16S, 0, 1);
-  int ring[3][320][3] = {}, vertical[320][3] = {};
-  for (int y = 1; y <= 87; y++) {
-    auto u = dx.ptr<short>(y), v = dy.ptr<short>(y);
-    auto row = ring[y % 3];
-    for (int x = 1; x <= 318; x++) {
-      int a = u[x], b = v[x], products[] = {a * a, a * b, b * b};
-      for (int k = 0; k < 3; k++) {
-        vertical[x][k] += products[k] - row[x][k];
-        row[x][k] = products[k];
-      }
-    }
-    if (y >= 3)
-      for (int x = 2; x <= 317; x++)
-        for (int k = 0; k < 3; k++)
-          *out++ = vertical[x - 1][k] + vertical[x][k] + vertical[x + 1][k];
-  }
-}
+#include "cropped.hpp"
 int main(int argc, char **argv) {
+  setvbuf(stdout, nullptr, _IOLBF, 0);
   float pts[] = {198, 464, 400, 470, 368, 373, 233, 369};
   assert(argc > 1 && !init_ground(pts, 13.48, 19.54, 35, 0));
   static int ref[N], cpu[N];
   int paths = 2;
-#ifdef BOARD
+#if defined(BOARD) || defined(FUSED_SCORE)
   paths = 3;
 #endif
   printf(
@@ -53,7 +31,20 @@ int main(int argc, char **argv) {
     tensor(im, ref);
     cropped(im, cpu);
     assert(!memcmp(cpu, ref, sizeof(ref)));
+#ifdef FUSED_SCORE
+    static int fixed[N / 3];
+    for (int k = 0; k < N / 3; k++)
+      fixed[k] = fixed_score(ref + 3 * k);
+    auto q6 = unpack(fixed);
+    Points quantized[2];
+    for (int m = 0; m < 2; m++)
+      quantized[m] = select_points(q6, m);
 #ifdef BOARD
+    auto hw = dma_score(im.data);
+    assert(hw);
+    check_fixed(hw, ref);
+#endif
+#elif defined(BOARD)
     auto hw = dma_tensor(im.data);
     assert(hw && !memcmp(hw, ref, sizeof(ref)));
 #endif
@@ -74,13 +65,26 @@ int main(int argc, char **argv) {
           int *p = cpu;
           if (path == 1)
             cropped(im, cpu);
+#ifdef FUSED_SCORE
+          else {
 #ifdef BOARD
+            p = dma_score(im.data);
+#else
+            p = fixed;
+#endif
+          }
+#elif defined(BOARD)
           else
             p = dma_tensor(im.data);
 #endif
           raw = us(start);
           assert(p);
-          s = tensor_score(p);
+#ifdef FUSED_SCORE
+          if (path == 2)
+            s = unpack(p);
+          else
+#endif
+            s = tensor_score(p);
           score_time = us(start);
         }
         for (int m = 0; m < 2; m++) {
@@ -94,8 +98,13 @@ int main(int argc, char **argv) {
         }
         double both = us(start);
         for (int m = 0; m < 2; m++) {
-          assert(found[m] == (path ? exact[m] : expected[m]));
-          if (r == -1 && path == 1 && found[m] != expected[m]) {
+#ifdef FUSED_SCORE
+          if (path == 2)
+            assert(found[m] == quantized[m]);
+          else
+#endif
+            assert(found[m] == (path ? exact[m] : expected[m]));
+          if (r == -1 && path != 0 && found[m] != expected[m]) {
             fprintf(stderr, "point difference %s path=%d mode=%d\n", argv[i],
                     path, m);
             int missing = 0;

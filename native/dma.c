@@ -91,7 +91,15 @@ static int *transfer(unsigned input_bytes, unsigned output_bytes) {
     return NULL;
   return out.data;
 }
-#ifdef VLN_COMPUTE
+#if defined(FUSED_SCORE)
+int *dma_score(const unsigned char *im) {
+  if (!dev && init_buffers(320 * 89, 316 * 85 * 4))
+    return NULL;
+  memcpy(in.data, im + 152 * 320, 320 * 88);
+  memcpy((unsigned char *)in.data + 320 * 88, im + 238 * 320, 320);
+  return transfer(in.size, out.size);
+}
+#elif defined(VLN_COMPUTE)
 int compute_init(void) {
   return init_buffers(256 * 1024, 512 * 1024);
 }
