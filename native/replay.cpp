@@ -14,7 +14,7 @@ int main(int argc, char **argv) {
   int backend = 1;
 #ifdef BOARD
   if (getenv("PL"))
-    backend = 3;
+    backend = std::string(getenv("PL")) == "bench" ? 2 : 3;
 #endif
   assert(argc >= 3);
   Mat prev;

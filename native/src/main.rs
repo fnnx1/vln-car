@@ -368,3 +368,77 @@ fn main() {
         update(&shared, Arc::new(grab()), backend)
     }
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn frame(seq: u32, age: f64) -> Arc<Frame> {
+        Arc::new(Frame {
+            seq,
+            ts: now() - age,
+            gray: vec![],
+            jpg: vec![],
+        })
+    }
+    #[test]
+    fn loss_retry_and_reacquisition() {
+        let p = [0., 40.];
+        let mut s = State {
+            goal: Some(p),
+            ..State::default()
+        };
+        for i in 1..=6 {
+            s.apply(frame(i, 0.05), (p, 0, true));
+            assert!(s.goal.is_some());
+            assert_eq!(s.valid, 0)
+        }
+        s.apply(frame(7, 0.05), (p, 13, true));
+        assert_eq!(s.misses, 0);
+        assert_eq!(s.valid, 13);
+        for i in 8..=14 {
+            s.apply(frame(i, 0.05), (p, 0, true));
+        }
+        assert!(s.goal.is_none());
+        assert!(s.motor.is_none());
+    }
+    #[test]
+    fn heartbeat_uses_tick_and_cannot_revive_stopped_goal() {
+        let mut s = State {
+            goal: Some([0., 40.]),
+            valid: 12,
+            ..State::default()
+        };
+        s.history.extend([frame(1, 1.), frame(2, 0.215)]);
+        let mut hold = json!({"op":"hold","id":0,"seq":1,"tick":1});
+        assert!(s.command(&hold).is_err());
+        hold["tick"] = json!(2);
+        s.command(&hold).unwrap();
+        assert!(s.lease > now());
+        s.command(&json!({"op":"stop"})).unwrap();
+        assert!(s.command(&hold).is_err());
+        assert_eq!(s.lease, 0.);
+    }
+    #[test]
+    fn expired_turn_frames_never_start_motor() {
+        let s = Arc::new(Mutex::new(State {
+            turn: Some(b'l'),
+            lease: now() + 0.48,
+            ..State::default()
+        }));
+        update(&s, frame(1, 0.4), 1);
+        let st = s.lock().unwrap();
+        assert!(st.turn.is_none() && st.motor.is_none());
+        assert_eq!(st.steps, 0);
+    }
+    #[test]
+    fn survey_bound_and_duplicate() {
+        let mut s = State::default();
+        for i in 0..24 {
+            s.history.push_back(frame(i, 0.3 - i as f64 * 0.01));
+            s.command(&json!({"op":"view"})).unwrap();
+            assert!(s.command(&json!({"op":"view"})).is_err());
+        }
+        s.history.push_back(frame(25, 0.01));
+        assert!(s.command(&json!({"op":"view"})).is_err());
+        assert_eq!(s.shots.len(), 24);
+    }
+}

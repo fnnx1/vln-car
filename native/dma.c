@@ -2,8 +2,11 @@
 // Use XRT CMA buffers, never raw userspace addresses, for the HP0 master.
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <xrt/xrt_bo.h>
@@ -35,6 +38,16 @@ static double now(void) {
   return ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 int dma_init(void) {
+  // Require the matching loader and its exclusive lock before touching MMIO.
+  struct stat held, expected;
+  const char *session = getenv("VLN_PL_SESSION");
+  if (!session || strcmp(session, "9") || fstat(9, &held) ||
+      stat("/run/vln-corners.lock", &expected) ||
+      held.st_dev != expected.st_dev || held.st_ino != expected.st_ino ||
+      flock(9, LOCK_EX | LOCK_NB))
+    return -1;
+  if (fcntl(9, F_SETFD, FD_CLOEXEC))
+    return -1;
   int fd = open("/dev/mem", O_RDWR | O_SYNC | O_CLOEXEC);
   if (fd < 0)
     return -1;
