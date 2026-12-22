@@ -120,5 +120,50 @@ fn main() {
         }
     }
     send(p, gold);
+    if std::env::var_os("USE_RECORD").is_some() {
+        let (p, g) = ground_windows();
+        send(p, g);
+    }
     println!("Rust reference: {count} programs");
+}
+
+// Two historical frames, 320x60 ground band. Sobel and temporal difference
+// on CPU. Reuse three resident planes for 48 independent LK patch sums.
+fn ground_windows() -> (Program, Vec<i64>) {
+    let a = std::fs::read("915.gray").unwrap();
+    let b = std::fs::read("918.gray").unwrap();
+    assert_eq!((a.len(), b.len()), (76800, 76800));
+    let mut planes: [Vec<i16>; 3] = Default::default();
+    for y in 170..230 {
+        for x in 0..320 {
+            let s = |i: i32, j: i32| a[((y + j) * 320 + (x + i).clamp(0, 319)) as usize] as i16;
+            let gx = s(1, -1) + 2 * s(1, 0) + s(1, 1) - s(-1, -1) - 2 * s(-1, 0) - s(-1, 1);
+            let gy = s(-1, 1) + 2 * s(0, 1) + s(1, 1) - s(-1, -1) - 2 * s(0, -1) - s(1, -1);
+            planes[0].push(gx);
+            planes[1].push(gy);
+            planes[2].push(b[(y * 320 + x) as usize] as i16 - s(0, 0));
+        }
+    }
+    let mut p = Program::default();
+    let t = planes.each_ref().map(|v| p.image(320, v));
+    let mut gold = vec![];
+    for y in [0, 15, 30, 45] {
+        for x in (0..12).map(|i| i * 27 + 6) {
+            let mut sums = [0i64; 5];
+            for j in y..y + 15 {
+                for i in x..x + 15 {
+                    let [u, v, w] = planes.each_ref().map(|a| a[j * 320 + i] as i64);
+                    for (s, val) in sums.iter_mut().zip([u * u, u * v, v * v, u * w, v * w]) {
+                        *s += val
+                    }
+                }
+            }
+            for (i, j) in [(0, 0), (0, 1), (1, 1), (0, 2), (1, 2)] {
+                p.window(t[i], Some(t[j]), 10, [x, y], [15, 15], 0, true);
+            }
+            gold.extend(sums)
+        }
+    }
+    assert!(gold.iter().any(|&v| v < 0));
+    (p, gold)
 }
