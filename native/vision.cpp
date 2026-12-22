@@ -98,6 +98,17 @@ static void tensor(const Mat &im, int *out) {
       *out++ = c;
     }
 }
+static Mat tensor_score(const int *p) {
+  Mat s = Mat::zeros(240, 320, CV_32F);
+  for (int y = 154; y <= 238; y++) {
+    float *row = s.ptr<float>(y);
+    for (int x = 2; x <= 317; x++, p += 3) {
+      float a = .5f * p[0], b = p[1], c = .5f * p[2];
+      row[x] = (a + c) - sqrtf((a - c) * (a - c) + b * b);
+    }
+  }
+  return s;
+}
 static Mat score(const Mat &im, int backend) {
   static int ref[N];
   int *p = ref;
@@ -112,15 +123,7 @@ static Mat score(const Mat &im, int backend) {
       throw runtime_error("PL tensor mismatch");
   }
 #endif
-  Mat s = Mat::zeros(240, 320, CV_32F);
-  for (int y = 154; y <= 238; y++) {
-    float *row = s.ptr<float>(y);
-    for (int x = 2; x <= 317; x++, p += 3) {
-      float a = .5f * p[0], b = p[1], c = .5f * p[2];
-      row[x] = (a + c) - sqrtf((a - c) * (a - c) + b * b);
-    }
-  }
-  return s;
+  return tensor_score(p);
 }
 // Same threshold, 3x3 non-maximum suppression and greedy minDistance
 // as goodFeaturesToTrack. Equal scores prefer the larger raster index.

@@ -34,6 +34,9 @@ load "${fw##*/}"
 export VLN_PL_SESSION=9
 PL=check ./replay [0-9]*.jpg
 PL=bench ./replay [0-9]*.jpg
+if [ "$1" = verify ]; then
+ ./corners [0-9]*.jpg
+fi
 if [ "$1" = floor ]; then
  ./floor --floor-pl
 fi

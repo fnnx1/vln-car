@@ -9,7 +9,7 @@ for file in native/pl/{vision.v,build.tcl} vision/pl/build.tcl; do
 done
 (cd target/corners && node ../../native/pl/convert.cjs)
 dir=$(mktemp -d "$PWD/target/native/bundle.XXXXXXXX")
-cp native/board.sh target/native/{floor,motor,replay} target/corners/corners.bin target/record/[0-9]*.jpg "$dir"
-(cd "$dir"; sha256sum board.sh floor motor replay corners.bin [0-9]*.jpg > SHA256SUMS)
+cp native/board.sh target/native/{floor,motor,replay,corners} target/corners/corners.bin target/record/[0-9]*.jpg "$dir"
+(cd "$dir"; sha256sum board.sh floor motor replay corners corners.bin [0-9]*.jpg > SHA256SUMS)
 tar czf "$dir.tar.gz" -C "$dir" .
 echo "$dir.tar.gz"
