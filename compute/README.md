@@ -51,8 +51,27 @@ let (input_words, expected_output_words) = p.finish();
 
 Vivado 2018.3 routed 100 MHz，WNS +0.125 ns，WHS +0.024 ns，TNS 和 THS 均为 0。含 DMA 共 14782 LUT、9050 FF、58 RAMB36、2 RAMB18、32 DSP48。计算核自身 11888 LUT、5430 FF、56 RAMB36、2 RAMB18、32 DSP48。逻辑有效数据容量与物理 BRAM 分配量不同，宽双口存储的实际映射存在额外开销。
 
-## 之后上板
+## 上板复现
 
-先只读确认电源、base 配置、HP0 64 位、FCLK0 已启动且不超过 100 MHz、无其他 PL 用户、无导航服务或电机活动。通过已验证 SSH 将包解到独立目录，校验 SHA256SUMS。仅在已确认 base 的板上运行包内 sudo ./board.sh。该脚本需要 FPGA Manager 和 /dev/mem，使用共享排他锁，运行结束尝试恢复 base.bin，不接触相机和串口。恢复 base 并不恢复其他自定义 overlay。脚本、时钟配置、XRT 及真机 DMA 尚未验证。
+先只读确认电源、base 配置、HP0 64 位、FCLK0 已启动且不超过 100 MHz、无其他 PL 用户、无导航服务或电机活动。通过已验证 SSH 将包解到独立目录，校验 SHA256SUMS。仅在已确认 base 的板上运行包内 sudo ./board.sh。该脚本需要 FPGA Manager 和 /dev/mem，使用共享排他锁，运行结束尝试恢复 base.bin，不接触相机和串口。恢复 base 并不恢复其他自定义 overlay。首次板测结果见下文。
 
-verify 内嵌仿真用的输入和参考输出，每包重复 21 次，逐字核对并统计含拷贝、缓存同步及 DMA 的 P50/P95。真实加速比还要和相同数值格式及相同输入的 ARM 版本对比。
+verify 内嵌仿真用的输入和参考输出，每包重复 21 次，逐字核对并统计含拷贝、缓存同步及 DMA 的 P50/P95。包 4 和 13 另有同输入 ARM 对照。
+
+## PYNQ-Z1 首次上板结果
+
+[原始记录](board-run.log)对应 c085711 计算位流，CPU 650 MHz，FCLK0 100 MHz，HP0 读写均为 64 位。独立目录 ~/vln/compute-c085711-2d46b9dc。13 个程序各 21 次，6066 × 21 = 127386 个 32 位输出字全部匹配。结束后内核确认重新加载 base.bin，FPGA Manager 为 operating。未启动导航、相机或电机。
+
+| 任务 | ARM P50 / P95（μs） | PL 含 DMA 和拷贝 P50 / P95（μs） | 中位耗时对比 |
+|---|---:|---:|---|
+| 包 4，连续两次 32×32 矩阵乘，第一次右移 17 位饱和写回 | 1112.6 / 1216.7 | 146.9 / 177.0 | PL 快 7.57 倍 |
+| 包 13，48 个 15×15 窗口各 5 项统计 | 425.9 / 430.1 | 1125.4 / 1288.9 | ARM 快 2.64 倍 |
+
+ARM 对照为单线程优化编译的 Rust，i64 累加，窗口一次遍历同时计算五项，未特意手写 NEON。两端均使用同一组预生成数据，计时不含测试包解析、图像解码、梯度生成或结果校验。PL 耗时从已有指令包复制到 XRT 缓冲区开始，包含同步、DMA、硬件执行、轮询及复制回主存，不含组包。P50 和 P95 取排序后第 11 和 20 个样本。未测试完整 LK、导航帧率或行驶表现。
+
+包 13 输入 118116 字节，输出 1920 字节。当前每窗五次独立点积，理想无停顿 RTL 即需约 535 μs，已经超过本次 ARM 中位耗时。可优先比较窗口内融合五项统计、梯度片上复用与减少输入传输。未单独测量每部分耗时。
+
+从仓库根目录先运行 compute/test.sh，确保生成包含 13 包的实拍测试集，再在电脑上交叉编译，普通账号在板上运行 arm-cpu 即可复现 ARM 对照。
+
+```sh
+rustc --edition=2021 -O -C target-cpu=cortex-a9 -C strip=symbols --target armv7-unknown-linux-musleabihf -C linker=rust-lld compute/cpu.rs -o target/compute/arm-cpu
+```

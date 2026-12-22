@@ -1,0 +1,22 @@
+arm-cpu: OK
+                   fclk0              1        1        0   100000000          0     0  50000         Y
+board.sh: OK
+verify: OK
+compute.bin: OK
+packet 1 in=252 out=8 DMA+copy us p50=26.3 p95=28.4
+packet 2 in=828 out=120 DMA+copy us p50=35.8 p95=38.2
+packet 3 in=1852 out=680 DMA+copy us p50=44.6 p95=49.2
+packet 4 in=6204 out=8192 DMA+copy us p50=146.9 p95=177.0
+packet 5 in=4540 out=880 DMA+copy us p50=67.6 p95=94.5
+packet 6 in=636 out=48 DMA+copy us p50=30.4 p95=32.9
+packet 7 in=636 out=240 DMA+copy us p50=32.9 p95=35.0
+packet 8 in=636 out=720 DMA+copy us p50=34.7 p95=37.3
+packet 9 in=636 out=1488 DMA+copy us p50=41.8 p95=53.6
+packet 10 in=636 out=1536 DMA+copy us p50=40.7 p95=45.3
+packet 11 in=2072 out=8192 DMA+copy us p50=105.3 p95=124.0
+packet 12 in=115596 out=240 DMA+copy us p50=919.1 p95=1039.8
+packet 13 in=118116 out=1920 DMA+copy us p50=1125.4 p95=1288.9
+13 packets, 6066 expected output words, ARM DMA enabled=true
+packet 4 CPU exact=1024 runs=21 us p50=1112.6 p95=1216.7
+packet 13 CPU exact=240 runs=21 us p50=425.9 p95=430.1
+operating
