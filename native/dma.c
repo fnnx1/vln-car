@@ -37,7 +37,7 @@ static double now(void) {
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return ts.tv_sec + ts.tv_nsec * 1e-9;
 }
-int dma_init(void) {
+static int init_buffers(unsigned input_bytes, unsigned output_bytes) {
   // Require the matching loader and its exclusive lock before touching MMIO.
   struct stat held, expected;
   const char *session = getenv("VLN_PL_SESSION");
@@ -56,8 +56,8 @@ int dma_init(void) {
   if (regs == MAP_FAILED)
     return -1;
   dev = xrtDeviceOpen(0);
-  if (!dev || buffer_init(&in, 320 * 89 * 4) ||
-      buffer_init(&out, 316 * 85 * 12))
+  if (!dev || buffer_init(&in, input_bytes) ||
+      buffer_init(&out, output_bytes))
     return -1;
   regs[0] = 4;
   double deadline = now() + .1;
@@ -68,20 +68,13 @@ int dma_init(void) {
   regs[12] = 1;
   return 0;
 }
-int *dma_tensor(const unsigned char *im) {
-  if (!dev && dma_init())
-    return NULL;
-  for (int j = 0; j < 89; j++) {
-    const unsigned char *src = im + (j == 88 ? 238 : 152 + j) * 320;
-    for (int i = 0; i < 320; i++)
-      in.data[j * 320 + i] = src[i];
-  }
-  if (xrtBOSync(in.id, XCL_BO_SYNC_BO_TO_DEVICE, in.size, 0))
+static int *transfer(unsigned input_bytes, unsigned output_bytes) {
+  if (xrtBOSync(in.id, XCL_BO_SYNC_BO_TO_DEVICE, input_bytes, 0))
     return NULL;
   regs[18] = out.addr;
-  regs[22] = out.size;
+  regs[22] = output_bytes;
   regs[6] = in.addr;
-  regs[10] = in.size;
+  regs[10] = input_bytes;
   double deadline = now() + .08;
   for (;;) {
     unsigned tx = regs[1], rx = regs[13];
@@ -93,8 +86,37 @@ int *dma_tensor(const unsigned char *im) {
     if (tx & rx & 2)
       break;
   }
-  if (regs[22] != out.size ||
-      xrtBOSync(out.id, XCL_BO_SYNC_BO_FROM_DEVICE, out.size, 0))
+  if (regs[22] != output_bytes ||
+      xrtBOSync(out.id, XCL_BO_SYNC_BO_FROM_DEVICE, output_bytes, 0))
     return NULL;
   return out.data;
 }
+#ifdef VLN_COMPUTE
+int compute_init(void) {
+  return init_buffers(256 * 1024, 512 * 1024);
+}
+int compute_run(const void *src, unsigned bytes, void *dst, unsigned expected) {
+  if (!dev || !bytes || !expected || bytes > in.size || expected > out.size ||
+      bytes % 4 || expected % 8)
+    return -1;
+  memcpy(in.data, src, bytes);
+  if (!transfer(bytes, expected))
+    return -1;
+  memcpy(dst, out.data, expected);
+  return 0;
+}
+#else
+int dma_init(void) {
+  return init_buffers(320 * 89 * 4, 316 * 85 * 12);
+}
+int *dma_tensor(const unsigned char *im) {
+  if (!dev && dma_init())
+    return NULL;
+  for (int j = 0; j < 89; j++) {
+    const unsigned char *src = im + (j == 88 ? 238 : 152 + j) * 320;
+    for (int i = 0; i < 320; i++)
+      in.data[j * 320 + i] = src[i];
+  }
+  return transfer(in.size, out.size);
+}
+#endif
