@@ -16,3 +16,8 @@ libs=(-L"$out/sys" -Wl,--allow-shlib-undefined -lopencv_core -lopencv_imgproc -l
 $cxx "${flags[@]}" -c native/vision.cpp -o "$out/vision.o"
 $cc "${flags[@]}" -c native/dma.c -o "$out/dma.o"
 $cxx "${flags[@]}" native/replay.cpp "$out"/{vision,dma}.o "${libs[@]}" -o "$out/replay"
+export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc
+cargo build --manifest-path native/Cargo.toml --locked --release --target armv7-unknown-linux-gnueabihf
+cp native/target/armv7-unknown-linux-gnueabihf/release/floor "$out/"
+cargo board
+cp target/armv7-unknown-linux-musleabihf/release/vln-car "$out/motor"

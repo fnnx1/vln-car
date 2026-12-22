@@ -65,10 +65,13 @@ void finish(void){
 }
 // no_std Rust uses panic=abort. Never allow unwinding across the C ABI.
 #include <stdlib.h>
+#ifndef VLN_CAPTURE_ONLY
 void rust_eh_personality(void){abort();}
 int start(void){return start_mode(0);}
+#endif
 unsigned payload(void){return b.bytesused;}
 
+#ifndef VLN_CAPTURE_ONLY
 #include <setjmp.h>
 #include <jpeglib.h>
 struct trap {struct jpeg_error_mgr base; jmp_buf target;};
@@ -100,3 +103,4 @@ int small_gray(unsigned char *out){
  }
  return 0;
 }
+#endif

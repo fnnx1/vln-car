@@ -1,0 +1,111 @@
+use super::*;
+extern "C" {
+    fn init_ground(points: *const f32, w: f64, d: f64, near: f64, offset: f64) -> i32;
+    fn project_xy(x: f64, y: f64, inverse: i32, out: *mut f64) -> f64;
+    fn decode(jpg: *const u8, n: i32, dst: *mut u8) -> i32;
+    fn track(prev: *const u8, cur: *const u8, pos: *mut f64, mode: *mut i32, backend: i32) -> i32;
+    fn upright(jpg: *const u8, n: i32, dst: *mut u8, cap: i32) -> i32;
+}
+pub fn init() {
+    let c: Value = serde_json::from_str(include_str!("../../point/ipad-35cm.json")).unwrap();
+    let pts: [[f32; 2]; 5] = serde_json::from_value(c["points"].clone()).unwrap();
+    let f = |k: &str| c[k].as_f64().unwrap();
+    assert_eq!(
+        unsafe {
+            init_ground(
+                pts.as_ptr().cast(),
+                f("width"),
+                f("depth"),
+                f("near"),
+                f("offset"),
+            )
+        },
+        0
+    );
+    let [x, y] = project(pts[4].map(f64::from), false).0;
+    assert!((x - f("offset")).hypot(y - f("near") - f("depth") / 2.) < 1.);
+}
+fn project([x, y]: Pos, inverse: bool) -> (Pos, f64) {
+    let mut p = [0.; 2];
+    let z = unsafe { project_xy(x, y, inverse as i32, p.as_mut_ptr()) };
+    (p, z)
+}
+pub fn pixel(p: Pos) -> Pos {
+    project(p, true).0
+}
+pub fn target(p: Pos) -> Result<Pos, &'static str> {
+    if !(0.0..640.).contains(&p[0]) || !(0.0..480.).contains(&p[1]) {
+        return Err("请选择画面内的地面");
+    }
+    let (q, z) = project(p, false);
+    if z * project([305., 411.], false).1 <= 0.
+        || !(30.0..=100.).contains(&q[1])
+        || q[0].hypot(q[1]) > 120.
+    {
+        return Err("请选择绿色区域内的地面，最远 100 cm");
+    }
+    Ok(q)
+}
+pub fn guide() -> Value {
+    let band = |w: f64| [[-w, 30.], [w, 30.], [w, 100.], [-w, 100.]].map(pixel);
+    json!({"zone":band(80.),"straight":band(6.),"far":100})
+}
+pub fn image(jpg: &[u8]) -> Vec<u8> {
+    let mut buf = vec![0; 320 * 240];
+    assert_eq!(
+        unsafe { decode(jpg.as_ptr(), jpg.len() as i32, buf.as_mut_ptr()) },
+        0
+    );
+    buf
+}
+pub fn rotate(jpg: &[u8]) -> Option<Vec<u8>> {
+    let mut buf = vec![0; 2_000_000];
+    let n = unsafe {
+        upright(
+            jpg.as_ptr(),
+            jpg.len() as i32,
+            buf.as_mut_ptr(),
+            buf.len() as i32,
+        )
+    };
+    if n <= 0 {
+        return None;
+    }
+    buf.truncate(n as usize);
+    Some(buf)
+}
+// Single vision worker owns the DMA. Main never passes arbitrary byte slices.
+pub fn estimate(a: &Frame, b: &Frame, mut p: Pos, backend: i32) -> (Pos, i32, bool) {
+    assert_eq!((a.gray.len(), b.gray.len()), (76800, 76800));
+    let mut mode = 0;
+    let count = unsafe {
+        track(
+            a.gray.as_ptr(),
+            b.gray.as_ptr(),
+            p.as_mut_ptr(),
+            &mut mode,
+            backend,
+        )
+    };
+    (p, count, mode == 1)
+}
+#[cfg(target_arch = "arm")]
+pub fn camera() -> impl FnMut() -> Frame {
+    extern "C" {
+        fn start_mode(m: i32) -> i32;
+        fn grab(raw: *mut *const u8, stamp: *mut i64, seq: *mut u32) -> i32;
+        fn payload() -> u32;
+    }
+    assert_eq!(unsafe { start_mode(1) }, 0);
+    || unsafe {
+        let (mut raw, mut stamp, mut seq) = (std::ptr::null(), 0, 0);
+        assert_eq!(grab(&mut raw, &mut stamp, &mut seq), 0);
+        let jpg = std::slice::from_raw_parts(raw, payload() as usize).to_vec();
+        Frame {
+            seq,
+            ts: stamp as f64 / 1e6,
+            gray: image(&jpg),
+            jpg,
+        }
+    }
+}
