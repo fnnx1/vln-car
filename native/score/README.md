@@ -25,3 +25,7 @@ Vivado 2018.3 布线后 WNS +0.191 ns、WHS +0.025 ns，含 DMA 用 5827 LUT、5
 ## 复现
 
 按[原生版](../README.md)准备工具、板端库、录像和上板前检查。仓库根目录依次运行 native/score/build.sh、native/score/package.sh、native/score/cpu.sh。将包和 target/score/cpu-replay 放入板端独立新目录，解包校验后运行 sudo ./board.sh score 和普通用户 ./cpu-replay [0-9]*.jpg。记录标准输出及错误。原张量版本使用 native/pl/build.sh、native/package.sh 和 sudo ./board.sh verify。两种包分目录使用。执行 node native/stats.cjs native/score/board.log 或 node native/stats.cjs native/corners-board.log 复算分位数。第一轮标准错误插入了两条计时行，脚本先移除诊断文字再校验完整样本键。
+
+## 实车启动
+
+通过 score 独立验证后，运行 `native/score/floor.sh target/score/bundle.XXXXXXXX`，参数为已解包并通过验证的评分包目录。生成的新包内含启用 fused-score 的 floor 和 motor。按原生版上板前检查，在新的独立目录校验包，转发本机回环 8765 后执行 `sudo ./board.sh floor-score`。启动会重新对拍并核验相机首帧，默认待命。用户按住 H 或执行按钮才授权运动。松手停车，无自动避障。普通 floor 仍使用原张量包。

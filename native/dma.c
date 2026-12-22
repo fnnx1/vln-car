@@ -92,8 +92,9 @@ static int *transfer(unsigned input_bytes, unsigned output_bytes) {
   return out.data;
 }
 #if defined(FUSED_SCORE)
+int dma_init(void) { return init_buffers(320 * 89, 316 * 85 * 4); }
 int *dma_score(const unsigned char *im) {
-  if (!dev && init_buffers(320 * 89, 316 * 85 * 4))
+  if (!dev && dma_init())
     return NULL;
   memcpy(in.data, im + 152 * 320, 320 * 88);
   memcpy((unsigned char *)in.data + 320 * 88, im + 238 * 320, 320);

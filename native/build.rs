@@ -31,6 +31,10 @@ fn main() {
             Command::new(compiler)
         };
         if arm {
+            if cfg!(feature = "fused-score") {
+                cmd.arg("-DFUSED_SCORE");
+                println!("cargo:rerun-if-changed=score/model.hpp");
+            }
             cmd.args([
                 "-Wno-psabi",
                 "-DBOARD",

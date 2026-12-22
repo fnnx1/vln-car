@@ -12,3 +12,6 @@ crc32fast="1"
 
 [profile.release]
 strip=true
+
+[features]
+fused-score = []
