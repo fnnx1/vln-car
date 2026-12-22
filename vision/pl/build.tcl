@@ -1,12 +1,14 @@
 create_project -force accel ./accel -part xc7z020clg400-1
-add_files [file join [file dirname [info script]] vision.v]
+if {![info exists kernel]} {set kernel [file join [file dirname [info script]] vision.v]}
+if {![info exists mhz]} {set mhz 75}
+add_files $kernel
 update_compile_order -fileset sources_1
 create_bd_design system
 proc ip {name core} {create_bd_cell -type ip -vlnv xilinx.com:ip:$core $name}
 proc bus {a b} {connect_bd_intf_net [get_bd_intf_pins $a] [get_bd_intf_pins $b]}
 proc net {a args} {foreach b $args {connect_bd_net [get_bd_pins $a] [get_bd_pins $b]}}
 ip ps processing_system7:5.5
-set_property -dict [list CONFIG.PCW_USE_S_AXI_HP0 1 CONFIG.PCW_FPGA0_PERIPHERAL_FREQMHZ 75 CONFIG.PCW_UIPARAM_DDR_BUS_WIDTH {32 Bit} CONFIG.PCW_DDR_RAM_HIGHADDR 0x1FFFFFFF] [get_bd_cells ps]
+set_property -dict [list CONFIG.PCW_USE_S_AXI_HP0 1 CONFIG.PCW_FPGA0_PERIPHERAL_FREQMHZ $mhz CONFIG.PCW_UIPARAM_DDR_BUS_WIDTH {32 Bit} CONFIG.PCW_DDR_RAM_HIGHADDR 0x1FFFFFFF] [get_bd_cells ps]
 apply_bd_automation -rule xilinx.com:bd_rule:processing_system7 -config {make_external "FIXED_IO, DDR" apply_board_preset "0"} [get_bd_cells ps]
 ip dma axi_dma:7.1
 set_property -dict [list CONFIG.c_include_sg 0 CONFIG.c_sg_length_width 24 CONFIG.c_mm2s_burst_size 64 CONFIG.c_s2mm_burst_size 64] [get_bd_cells dma]
