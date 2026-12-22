@@ -1,0 +1,12 @@
+MHz 62.5
+MJPEG 640x480
+MJPEG costs matched 8112 Y std 59.63630117166109
+mjpeg0 {"n": 150, "hz": 30.01347981012304, "skipped": 0, "bytes": [21918.0, 21963.1], "wait": [17.396, 17.884], "gray": [6.54, 6.981], "pack": [0.338, 0.419], "match": [9.784, 10.105], "reduce": [1.457, 1.592], "compute": [18.127, 19.113], "age": [48.436, 54.66], "dx": [0.0, 0.0], "dy": [0.0, 0.0], "valid": [31.0, 32.0]}
+observed camera payload Mbps 5.260525834717732 dummy queued Mbps 0.0 queue drops 0 remaining 0
+MJPEG costs matched 8112 Y std 59.698339338982926
+mjpeg2 {"n": 150, "hz": 30.010085135193485, "skipped": 0, "bytes": [21922.0, 21984.2], "wait": [17.185, 17.868], "gray": [6.56, 7.138], "pack": [0.34, 0.382], "match": [9.775, 10.074], "reduce": [1.46, 1.535], "compute": [18.134, 19.083], "age": [48.561, 54.643], "dx": [0.0, 0.0], "dy": [0.0, 0.0], "valid": [31.0, 32.0]}
+observed camera payload Mbps 5.2605294440562105 dummy queued Mbps 0.3508859180900516 queue drops 0 remaining 0
+MJPEG costs matched 8112 Y std 59.60544007135808
+mjpeg10 {"n": 150, "hz": 30.013993580300298, "skipped": 0, "bytes": [21830.0, 21876.0], "wait": [16.498, 18.109], "gray": [6.567, 7.525], "pack": [0.355, 0.459], "match": [9.824, 10.226], "reduce": [1.462, 1.745], "compute": [18.193, 19.46], "age": [48.862, 55.164], "dx": [0.0, 0.0], "dy": [0.0, 0.0], "valid": [31.0, 32.0]}
+observed camera payload Mbps 5.240840264208853 dummy queued Mbps 1.7469488890647171 queue drops 0 remaining 0
+base restored
