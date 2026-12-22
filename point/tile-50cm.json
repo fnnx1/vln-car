@@ -1,0 +1,5 @@
+{
+  "points": [[158.687,372.035],[689.070,370.283],[489.274,282.474],[223.412,282.601],[379.983,312.083]],
+  "width": 50, "depth": 50, "near": 50, "offset": 13,
+  "source": "640x480 upright frame 10372. Near-right corner extrapolated, centre computed. Vehicle nose on seam, left seam estimated at -12 cm."
+}

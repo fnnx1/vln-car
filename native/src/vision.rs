@@ -7,7 +7,7 @@ extern "C" {
     fn upright(jpg: *const u8, n: i32, dst: *mut u8, cap: i32) -> i32;
 }
 pub fn init() {
-    let c: Value = serde_json::from_str(include_str!("../../point/ipad-35cm.json")).unwrap();
+    let c: Value = serde_json::from_str(include_str!("../../point/tile-50cm.json")).unwrap();
     let pts: [[f32; 2]; 5] = serde_json::from_value(c["points"].clone()).unwrap();
     let f = |k: &str| c[k].as_f64().unwrap();
     assert_eq!(
@@ -108,4 +108,16 @@ pub fn camera() -> impl FnMut() -> Frame {
             jpg,
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn tile_landmark_and_centerline() {
+    init();
+    // Independent floor stain from overhead photo, outside the fitted seams.
+    let [x, y] = target([499., 319.]).unwrap();
+    assert!((x - 27.8).hypot(y - 71.3) < 2.);
+    let [u, v] = pixel([0., 50.]);
+    assert!((u - 288.).abs() < 2. && (v - 372.).abs() < 1.);
+    assert!(target([305., 280.]).is_err());
 }
