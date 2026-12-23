@@ -16,7 +16,9 @@ from agent.prompts import SYNTHETIC as PROMPT
 
 THINKING = {"type": "enabled"}
 REASONING_EFFORT = "low"
-MAX_OUTPUT_TOKENS = 1536
+MAX_OUTPUT_TOKENS = 4096
+FOLLOWUP_THINKING = {"type": "disabled"}
+FOLLOWUP_MAX_OUTPUT_TOKENS = 1024
 RETRY_THINKING = {"type": "disabled"}
 RETRY_MAX_OUTPUT_TOKENS = 640
 

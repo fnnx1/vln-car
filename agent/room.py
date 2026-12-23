@@ -10,18 +10,21 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageStat
 
 from agent.prompts import ROOM as PROMPT, NO_PROGRESS, model_event, reminders
-from agent.runtime import (RETRY_MAX_OUTPUT_TOKENS, RETRY_THINKING, cloud, encode,
+from agent.runtime import (FOLLOWUP_MAX_OUTPUT_TOKENS, FOLLOWUP_THINKING,
+                           RETRY_MAX_OUTPUT_TOKENS, RETRY_THINKING, cloud, encode,
                            summarize, validate)
 
 TURN_MS = {"min_ms": 300, "max_ms": 1800}
+TASK_MODEL_FIELDS = ("goal", "reference_frame", "target_and_order",
+                     "success_evidence", "constraints_and_unknowns")
 
 
 def pixels(point_pct, size):
     return [round(v * n / 100, 3) for v, n in zip(point_pct, size, strict=True)]
 
 
-def validate_model_reply(reply, ctx):
-    """Validate both the executable action and the persistent plan."""
+def validate_model_reply(reply, ctx, task_model=None):
+    """Validate action, plan, and initial or explicitly revised task interpretation."""
     if not isinstance(reply, dict):
         raise ValueError("response must be a JSON object")
     action = validate(reply, ctx, percent=True)
@@ -30,7 +33,29 @@ def validate_model_reply(reply, ctx):
     if (not isinstance(route, dict) or set(route) != set(fields)
             or not all(isinstance(v, str) and v.strip() for v in route.values())):
         raise ValueError("plan must contain exactly three nonempty strings")
-    return action, route
+    if task_model is None:
+        understanding = reply.get("task_model")
+        if (not isinstance(understanding, dict) or set(understanding) != set(TASK_MODEL_FIELDS)
+                or not all(isinstance(v, str) and v.strip() for v in understanding.values())):
+            raise ValueError("initial task_model must contain exactly five nonempty strings")
+        if "task_model_update" in reply or "task_model_update_reason" in reply:
+            raise ValueError("initial response must use task_model, not task_model_update")
+        task_model = dict(understanding)
+    else:
+        if "task_model" in reply:
+            raise ValueError("later responses must preserve task_model and use task_model_update")
+        update = reply.get("task_model_update")
+        reason = reply.get("task_model_update_reason")
+        if update is None and reason is None:
+            pass
+        elif (isinstance(update, dict) and update
+              and set(update).issubset(TASK_MODEL_FIELDS)
+              and all(isinstance(v, str) and v.strip() for v in update.values())
+              and isinstance(reason, str) and reason.strip()):
+            task_model = dict(task_model, **update)
+        else:
+            raise ValueError("task_model_update requires changed fields and a nonempty reason")
+    return action, route, task_model
 
 
 class Progress:
@@ -86,8 +111,11 @@ class Mission:
         self.progress = Progress()
         self.previous = None
         self.route = None
+        self.task_model = None
         self.references = []
         self.owner = None
+        self.last_frame_received = None
+        self.motion_feedback = None
 
     def log(self, message, **data):
         line = time.strftime("%H:%M:%S") + "  " + message
@@ -103,7 +131,11 @@ class Mission:
         self.key = None
         self.pool.shutdown(wait=False, cancel_futures=True)
 
-    def plan(self, jpg, event):
+    def plan(self, jpg, event, state=None, motion_feedback=None):
+        received = time.monotonic()
+        interval = (None if self.last_frame_received is None
+                    else round(received-self.last_frame_received, 3))
+        self.last_frame_received = received
         i = len(self.events)+1
         path = self.folder/f"{i:04}.png"
         with Image.open(io.BytesIO(base64.b64decode(jpg))) as frame:
@@ -117,7 +149,11 @@ class Mission:
         if progress["consecutive_rotations"] >= 3:
             self.log(f"连续转向 {self.progress.turns} 次 · 重新评估路线")
         self.images.append(path)
-        self.events.append(dict(image_id=i, event=model_event(event), previous_action=self.previous))
+        motion = self.motion_feedback if motion_feedback is None else motion_feedback
+        self.events.append(dict(
+            image_id=i, board_frame_seq=(state or {}).get("seq"),
+            received_at_monotonic_s=round(received, 3), dt_since_previous_s=interval,
+            event=model_event(event), previous_action=self.previous, motion_feedback=motion))
         # Batch recent frames to keep the request prefix stable between trims.
         if len(self.images) > 8:
             del self.images[:3]
@@ -127,9 +163,13 @@ class Mission:
         ids = sorted(ids)
         self.frames = [self.folder/f"{j:04}.png" for j in ids]
         self.retry = False
-        self.ctx = dict(task=self.task, plan=self.route, event=model_event(event), progress=progress,
+        self.ctx = dict(task=self.task, task_model=self.task_model, plan=self.route,
+                        event=model_event(event), progress=progress,
                         reference_ids=self.references,
-                        history=[self.events[j-1] for j in ids], current_image_id=i, motion_state="STOPPED",
+                        history=[self.events[j-1] for j in ids], current_image_id=i,
+                        frame_timing_s={"received_at_monotonic_s": round(received, 3),
+                                        "dt_since_previous_s": interval},
+                        motion_state="STOPPED",
                         image_ids=ids, capabilities=dict(move_to=True, finish=True,
                                                                       rotate_left=TURN_MS, rotate_right=TURN_MS,
                                                                       observe=True, ask_user=True))
@@ -143,8 +183,14 @@ class Mission:
     def request(self):
         self.phase = "模型决策中"
         self.started = time.monotonic()
-        options = (dict(thinking=RETRY_THINKING, reasoning_effort=None,
-                        max_tokens=RETRY_MAX_OUTPUT_TOKENS) if self.retry else {})
+        if self.retry:
+            options = dict(thinking=RETRY_THINKING, reasoning_effort=None,
+                           max_tokens=RETRY_MAX_OUTPUT_TOKENS)
+        elif self.task_model is None:
+            options = {}  # Initial task understanding uses the larger low-effort budget.
+        else:
+            options = dict(thinking=FOLLOWUP_THINKING, reasoning_effort=None,
+                           max_tokens=FOLLOWUP_MAX_OUTPUT_TOKENS)
         self.future = self.pool.submit(cloud, self.key, self.ctx, self.frames.copy(),
                                        system=PROMPT, **options)
 
@@ -158,23 +204,23 @@ class Mission:
             self.owner = data["session"]
             self.task = data["task"].strip()
             self.log(self.task, system=PROMPT)
-            self.plan(data["jpg"], "任务开始")
+            self.plan(data["jpg"], "任务开始", state)
         elif (data["session"] != self.owner or data.get("cancelAgent")
               or now-self.last > 1 or data.get("cmd")):
             self.end("中止 · 人工操作或相机中断")
         elif self.phase == "模型决策中" and self.future.done():
             result = self.future.result()
+            choice = result["choices"][0]
             call = dict(usage=result.get("usage"), images=len(self.frames),
-                        elapsed_ms=round((now-self.started)*1000))
+                        elapsed_ms=round((now-self.started)*1000),
+                        finish_reason=choice.get("finish_reason"))
             self.calls.append(call)
             (self.folder/"usage.json").write_text(encode(summarize(self.calls)))
-            choice = result["choices"][0]
             try:
                 reply = json.loads(choice["message"]["content"])
             except json.JSONDecodeError:
                 content = choice["message"].get("content") or ""
-                self.log("响应 JSON 无法解析", finish_reason=choice.get("finish_reason"),
-                         content_length=len(content), **call)
+                self.log("响应 JSON 无法解析", content_length=len(content), **call)
                 if self.retry:
                     raise
                 self.retry = True
@@ -184,7 +230,7 @@ class Mission:
                 self.log("保持停车 · 关闭思考后重试一次")
                 return self.request()
             try:
-                a, route = validate_model_reply(reply, self.ctx)
+                a, route, task_model = validate_model_reply(reply, self.ctx, self.task_model)
             except (ValueError, TypeError, KeyError) as exc:
                 self.log(f"响应校验失败 · {exc}", reply=reply, **call)
                 if self.retry:
@@ -197,6 +243,12 @@ class Mission:
                     "global_plan, current_state, remaining_plan. Do not use an array.")
                 self.log("保持停车 · 格式纠正重试一次")
                 return self.request()
+            if self.task_model is None:
+                self.log("任务理解 · " + encode(task_model))
+            elif task_model != self.task_model:
+                self.log("任务理解修订 · " + str(reply.get("task_model_update_reason", "")),
+                         update=reply.get("task_model_update"))
+            self.task_model = task_model
             self.retry = False
             self.ctx.pop("validation_error", None)
             self.log(f"{reply.get('observation','')} · {call['elapsed_ms']} ms · {summarize([call])['total_tokens']} tokens",
@@ -226,7 +278,8 @@ class Mission:
                 self.deadline = now+15
                 return dict(op="target", seq=state["seq"], p=point)
             if a["type"] == "observe":
-                self.plan(data["jpg"], "重新观察")
+                observation_feedback = self.feedback(state, "Observation only", a)
+                self.plan(data["jpg"], "重新观察", state, observation_feedback)
             else:
                 self.end(a.get("message", "模型判断抵达 · finish"))
         elif self.phase == "转向观察":
@@ -247,8 +300,19 @@ class Mission:
             if state["valid"] >= 8:
                 return dict(op="hold", id=state["id"], tick=state["seq"])
         elif self.phase == "停车中" and now >= self.after and not state["active"]:
-            self.plan(data["jpg"], self.event)
+            self.motion_feedback = self.feedback(state, self.event, self.previous)
+            self.plan(data["jpg"], self.event, state, self.motion_feedback)
         self.last = now
+
+    @staticmethod
+    def feedback(state, event, action):
+        """Report controller/tracker outputs without presenting commands as odometry."""
+        return dict(
+            action=action, outcome=model_event(event), controller_active=bool(state.get("active")),
+            tracking_steps=state.get("steps"), valid_features=state.get("valid"),
+            active_target_pixel=state.get("xy"), turn_command=state.get("turn"),
+            final_wheel_command=state.get("wheels"), wheel_speed_measured=False,
+            frame_age_ms=state.get("age"))
 
     def step(self, data, state):
         try:
