@@ -1,4 +1,6 @@
-# PYNQ-Z1 麦轮遥控
+# PYNQ-Z1 单目导航
+
+[原生 Rust / FPGA 部署](native/README.md) · [硬件与操作约束](AGENTS.md) · [测试结果和复测版本](RESULTS.md)
 
 ## 桌面导航 Agent 模拟
 
@@ -8,16 +10,17 @@
 python3 -m agent.runtime                 # 离线脚本，默认弱纹理
 python3 -m agent.runtime --clear         # 离线正常通道
 python3 -m agent.runtime --cloud         # DeepSeek Flash，可加 --clear
-python3 -m unittest agent.test_runtime
 ```
 
 [运行器](agent/runtime.py) 仅在 --cloud 时发送合成图与模拟上下文，使用 DEEPSEEK_API_KEY 或交互隐藏输入。最多 10 轮，每轮格式或权限错误可重试一次。runs/ 每次新建目录，按编号保存图片和追加式 history.jsonl，裁剪仅影响后续请求。ask_user 暂停并结束本次模拟。
 
 每次决策后，history.jsonl 记录原始 usage 和单次 metrics，usage.json 更新累计统计（包括重试）。elapsed_ms 为决策调用耗时，缓存命中率按累计命中与未命中 Token 计算。estimated_usd_range 按 [DeepSeek Flash 峰谷价](https://api-docs.deepseek.com/quick_start/pricing/) 估算美元区间。离线或缺失计数时对应指标为 null。
 
-云端请求按固定提示词、任务、逐条事件及对应图片、当前状态与权限排列。裁剪或召回早期记录会改变后续前缀。运行 `python3 -m agent.benchmark` 将发起 14 次付费请求，交替比较新旧排列。两组使用同一条七轮模拟轨迹，不执行模型返回的动作或裁剪建议。runs/ 下的 benchmark.jsonl 保存逐次结果，summary.json 中 valid 统计合法动作，matched 统计与脚本动作类型一致的次数。
+云端请求按固定提示词、任务、逐条事件及对应图片、当前状态与权限排列。裁剪或召回早期记录会改变后续前缀。
 
 模拟任务为接近白标箱，箱宽达到画宽 40% 即可报告完成。模拟器按动作类型推进场景，不模拟真实运动学或检验点选精度。连续三次纹理不足后允许 WASD 微动，单次最多 300 ms，全程最多三次。模拟器假定一次微动即可恢复纹理。与实车控制完全隔离。
+
+## Rust 麦轮遥控
 
 电机调试前请参阅 [ZMotor370B 串口测速与闭环备忘](ZMotor370B.md)。
 
@@ -27,7 +30,6 @@ Linux 开发机上使用 Rust stable。板端为 ARMv7 hard-float 静态 musl �
 rustup target add armv7-unknown-linux-musleabihf
 cargo test --locked
 cargo build --locked
-python3 tests/serial_test.py
 cargo run --locked
 ```
 
@@ -72,14 +74,11 @@ Rust 子进程在行驶期间保持串口打开，每 30 ms 每轮加速最多�
 3. 停车请求后至少等待半秒，目视确认停稳，再保存板端最新画面。保持相邻视角重叠，人工判断是否回到起始方向。半秒延时不能证明车身已静止。
 4. 单次服务在内存中保留最多 24 张。清空或退出前下载 `views.zip`，内含旋转 180° 校正的 JPEG 和 `views.json`。每条记录包含 file、seq、monotonic_s（板端单调时钟秒数）、yaw_deg（未测量，值为 null）。无自动扫描、覆盖度判断、拼接或上传。
 
-旧录像的局部证据来自 `target/record/frames.jsonl` 和对应原始 JPEG。第 915 至 932 帧处于旧 d 段，尚未切换 w。在转正的 640×480 灰度图上，以第 915 帧为模板，使用 OpenCV TM_CCOEFF_NORMED 匹配第 932 帧。远处门右下角区域 (420,215,33,40) 左移约 72 px，近处箱角区域 (270,330,42,45) 左移约 80 px。区域格式为左上角 x、y、宽、高。远近特征位移相近，支持向右转动的推测。单目画面无法据此排除伴随平移，也无法确定车身旋转中心。
-
-开发机使用带 NumPy、OpenCV 的 Python 运行 `python3 -m unittest discover -s point -v`。执行 `cargo build --locked` 后运行 `python3 tests/serial_test.py` 和 `python3 tests/point_flow.py`。后者使用内存中的 HTTP 请求、原生 Rust 子进程和伪串口，优先读取旧录像原始帧，缺失时使用合成图像。
 
 ### 已校验地面上的固定标定实车模式
 
 保持本次相机角度、高度与底盘状态不变时可用 `./point.sh floor`。此模式加载 ipad-35cm.json，启动时独占检查串口后释放，不写指令。刷新页面确认“实车模式”。绿色区域表示光流跟踪范围，目标只允许在该区域内的前方 35–60 cm、横偏小于 6 cm。先点正前方平地，再按住执行。无固定步数上限，松手取消，不能保证一次走到。若显示进度不足或方向不符，检查实际运动、轮序、地砖纹理及标定。没有避障和硬件看门狗，需人工监护。相机安装改变后请改用重新标定的 live 模式。
 
-可按住执行按钮或在页面有焦点时按住 H 键。按钮显示板端确认次数，状态栏显示发送给控制进程的更新次数。松开、切出页面或画面超时会请求停车。开发机可用 `node tests/hold.cjs` 模拟输入事件，不连接串口。
+可按住执行按钮或在页面有焦点时按住 H 键。按钮显示板端确认次数，状态栏显示发送给控制进程的更新次数。松开、切出页面或画面超时会请求停车。
 同方向进度达到 0.35 cm 后重置计时。累计反向超过 0.6 cm 或 0.85 秒（起步前 10 次更新为 1.25 秒）仍不足则停止。floor 模式在局部特征不足时扩到画面下部更宽的区域，保留双向光流、内点分布和几何一致性校验。失配时停车，从上次可信画面重试。Rust 控制进程 240 ms 未收到新指令会停车退出。以上均为软件保护。
 直行接近目标时根据最近地面位移、帧龄和 180 ms 余速预估提前停车。制动后至少等待 280 ms，且连续 3 帧估计目标相对速度低于 2 cm/s，再按新坐标判断是否继续直行。1.8 秒内无法确认停稳时取消目标。估计值依赖地面纹理和固定标定。

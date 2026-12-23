@@ -1,5 +1,5 @@
 create_project -force accel ./accel -part xc7z020clg400-1
-if {![info exists kernel]} {set kernel [file join [file dirname [info script]] vision.v]}
+if {![info exists kernel]} {error "Use native/pl/build.tcl or native/score/build.tcl"}
 if {![info exists mhz]} {set mhz 75}
 add_files $kernel
 update_compile_order -fileset sources_1

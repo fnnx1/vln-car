@@ -1,2 +1,0 @@
-cpu-replay: OK
-pairs=40 local=11 wide=1 lost=26 differences=0 max_cm=0 mean_ms_ref=141.128 test=68.834 backend=1

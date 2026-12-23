@@ -15,11 +15,7 @@
 
 - 历史实测环境为 PYNQ-Z1（Zynq-7020）、PYNQ 3.1.1、Vivado 2018.3。供电 USB 2.0 Hub 共用 ZLink、UVC 摄像头和 MT7601U Wi-Fi。性能实验要考虑同时上传图像的负载。
 - 无线 SSH 默认 xilinx@192.168.12.99，备用有线 192.168.2.99。沿用 [car.sh](car.sh) 的 VLN_HOSTS 和 HostKeyAlias 校验。旧 .48 地址和 PYNQ-Car 配置已废弃。重连热点后 DHCP 可能延迟。不要记录、输出或提交凭据。
-- [vision/](vision/) 包含相机和运动估计实验。[compute/](compute/README.md) 是独立定点计算原型，与视觉角点 overlay 顶层同名但不可互换。加载前核对 bitstream、驱动和 DMA 数据布局，避免与运行中的板端服务争用 PL。
-
-### 相机和几何
-
-- UVC 通常为 /dev/video0，安装倒置。点选、识别、标定统一使用旋转 180° 后的正向图像，已校正帧不要重复旋转。优先评估 MJPEG，分别测 USB 带宽和 ARM 解码成本。
+- [vision/](vision/) 保留采集和共享 Vivado 工程脚本。[native/](native/README.md) 包含张量和融合评分两条部署路径。历史独立计算原型见 [复测记录](RESULTS.md)。不同 overlay 不可互换。加载前核对 bitstream、驱动和 DMA 数据布局，避免与运行中的板端服务争用 PL。
 - [point/](point/) 实现地面点选、跟踪与环视。固定相机、水平地面是像素到距离换算的前提。核对当前服务加载的标定、分辨率和裁剪。车距参考车头前缘，物体上的标签不能直接当作地面点。相机姿态改变后重新验证标定。
 - 视觉环视曾按场景重合判断约一圈，未精确测角。弱纹理、反光、启动振动和旋转都可能导致跟踪失败。区分像素丢失、目标离开视野和实际抵达。
 
@@ -35,7 +31,7 @@
 - 文档、分析和离线开发不触发实车运动。按用户授权范围区分只读查询、改变驱动模式、部署和运动。确认设备身份及串口独占，不与现有导航服务并发写串口。
 - 无硬件看门狗。首次验证轮向、修改驱动或排查异常时先悬空低幅短测。落地前确认通道、车宽余量及现场断电条件。SSH 断开、进程退出和写入成功都不能证明车轮已停。
 - 运动必须有板端期限和停车路径。保留松手、超时、取消和异常停车，避免积压旧动作及无意义重复停车帧。失去可靠运动依据时先停车再重定位。
-- 按改动选择离线测试。Rust 和串口用 cargo test --locked、cargo build --locked、python3 tests/serial_test.py（伪终端）。点选服务在具备 OpenCV 的环境运行 python3 -m unittest discover -s point。硬件加速先用参考实现对照固定输入，再上板核对结果。报告实际运行的测试及未验证项。
+- 离线验证使用 cargo test --locked、cargo board、cargo test --locked --manifest-path native/Cargo.toml 和 python3 -m agent.runtime。独立测试和实验见 [复测版本](RESULTS.md)。保留打包及启动所需的 RTL 仿真、回放和板端校验。报告实际运行的测试和未验证项。
 
 ## 知识库维护
 
