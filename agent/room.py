@@ -10,7 +10,8 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageStat
 
 from agent.prompts import ROOM as PROMPT, NO_PROGRESS, model_event, reminders
-from agent.runtime import cloud, encode, summarize, validate
+from agent.runtime import (RETRY_MAX_OUTPUT_TOKENS, RETRY_THINKING, cloud, encode,
+                           summarize, validate)
 
 TURN_MS = {"min_ms": 300, "max_ms": 1800}
 
@@ -142,7 +143,10 @@ class Mission:
     def request(self):
         self.phase = "模型决策中"
         self.started = time.monotonic()
-        self.future = self.pool.submit(cloud, self.key, self.ctx, self.frames.copy(), system=PROMPT)
+        options = (dict(thinking=RETRY_THINKING, reasoning_effort=None,
+                        max_tokens=RETRY_MAX_OUTPUT_TOKENS) if self.retry else {})
+        self.future = self.pool.submit(cloud, self.key, self.ctx, self.frames.copy(),
+                                       system=PROMPT, **options)
 
     def tick(self, data, state):
         now = time.monotonic()
@@ -168,12 +172,16 @@ class Mission:
             try:
                 reply = json.loads(choice["message"]["content"])
             except json.JSONDecodeError:
-                self.log("响应 JSON 无法解析", finish_reason=choice.get("finish_reason"), **call)
+                content = choice["message"].get("content") or ""
+                self.log("响应 JSON 无法解析", finish_reason=choice.get("finish_reason"),
+                         content_length=len(content), **call)
                 if self.retry:
                     raise
                 self.retry = True
-                self.ctx["validation_error"] = "Return one complete, concise JSON object without markdown."
-                self.log("保持停车 · 原图重试一次")
+                self.ctx["validation_error"] = (
+                    "The previous response was truncated or was not valid JSON. "
+                    "Return only a compact complete JSON object, with no markdown or explanation.")
+                self.log("保持停车 · 关闭思考后重试一次")
                 return self.request()
             try:
                 a, route = validate_model_reply(reply, self.ctx)

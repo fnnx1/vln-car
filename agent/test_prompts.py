@@ -4,6 +4,7 @@ import io
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -55,7 +56,9 @@ class PromptTests(unittest.TestCase):
         self.assertIn("Insufficient cumulative progress", room.PROMPT)
         self.assertIn("briefly", room.PROMPT)
         self.assertEqual(runtime.REASONING_EFFORT, "low")
-        self.assertEqual(runtime.MAX_OUTPUT_TOKENS, 1024)
+        self.assertEqual(runtime.MAX_OUTPUT_TOKENS, 1536)
+        self.assertEqual(runtime.RETRY_MAX_OUTPUT_TOKENS, 640)
+        self.assertEqual(runtime.RETRY_THINKING, {"type": "disabled"})
         self.assertEqual(model_event("累计进度不足"), "Insufficient cumulative progress")
         self.assertTrue(model_event("未知中文事件").isascii())
         self.assertNotIn("manual_move", room.PROMPT)
@@ -80,6 +83,35 @@ class PromptTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "exactly three"):
             room.validate_model_reply(reply, ctx)
+
+    def test_cloud_thinking_and_retry_budgets(self):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self):
+                return b'{"choices": []}'
+
+        ctx, calls = {}, []
+
+        def capture(request, timeout):
+            calls.append(json.loads(request.data))
+            return Response()
+
+        with patch("agent.runtime.urllib.request.urlopen", capture):
+            runtime.cloud("test-key", ctx, [], layout=lambda *_: [])
+            runtime.cloud("test-key", ctx, [], layout=lambda *_: [],
+                          thinking=runtime.RETRY_THINKING, reasoning_effort=None,
+                          max_tokens=runtime.RETRY_MAX_OUTPUT_TOKENS)
+        self.assertEqual(calls[0]["reasoning_effort"], "low")
+        self.assertEqual(calls[0]["thinking"], {"type": "enabled"})
+        self.assertEqual(calls[0]["max_tokens"], 1536)
+        self.assertEqual(calls[1]["thinking"], {"type": "disabled"})
+        self.assertNotIn("reasoning_effort", calls[1])
+        self.assertEqual(calls[1]["max_tokens"], 640)
 
     def test_room_context_translates_board_events(self):
         buffer = io.BytesIO()

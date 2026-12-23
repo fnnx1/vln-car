@@ -16,7 +16,9 @@ from agent.prompts import SYNTHETIC as PROMPT
 
 THINKING = {"type": "enabled"}
 REASONING_EFFORT = "low"
-MAX_OUTPUT_TOKENS = 1024
+MAX_OUTPUT_TOKENS = 1536
+RETRY_THINKING = {"type": "disabled"}
+RETRY_MAX_OUTPUT_TOKENS = 640
 
 def encode(obj):
     return json.dumps(obj, ensure_ascii=False, allow_nan=False)
@@ -44,12 +46,17 @@ def timeline(ctx, images):
     return parts
 
 
-def cloud(key, ctx, images, layout=timeline, system=PROMPT):
+def cloud(key, ctx, images, layout=timeline, system=PROMPT, *,
+          thinking=THINKING, reasoning_effort=REASONING_EFFORT,
+          max_tokens=MAX_OUTPUT_TOKENS):
     content = layout(ctx, images)
-    body = dict(model="deepseek-flash", thinking=THINKING,
-                reasoning_effort=REASONING_EFFORT, response_format={"type":"json_object"},
-                max_tokens=MAX_OUTPUT_TOKENS,
+    body = dict(model="deepseek-flash", response_format={"type":"json_object"},
+                max_tokens=max_tokens,
                 messages=[dict(role="system", content=system), dict(role="user", content=content)])
+    if thinking is not None:
+        body["thinking"] = thinking
+    if reasoning_effort is not None:
+        body["reasoning_effort"] = reasoning_effort
     req = urllib.request.Request("https://api.deepseek.com/chat/completions",
         encode(body).encode(), {"Authorization":"Bearer " + key, "Content-Type":"application/json"})
     with urllib.request.urlopen(req, timeout=40) as resp:
