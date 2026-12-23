@@ -58,6 +58,18 @@ class PromptTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runtime.validate(reply, ctx, percent=True)
 
+    def test_room_rejects_array_plan(self):
+        ctx = {
+            "current_image_id": 6,
+            "capabilities": {"rotate_left": {"min_ms": 300, "max_ms": 1800}},
+        }
+        reply = {
+            "action": {"type": "rotate_left", "duration_ms": 450},
+            "plan": ["old plan", "state", "next"],
+        }
+        with self.assertRaisesRegex(ValueError, "exactly three"):
+            room.validate_model_reply(reply, ctx)
+
     def test_pin_before_trim_and_keep_stable_prefix(self):
         buffer = io.BytesIO()
         self.frame.save(buffer, "JPEG")

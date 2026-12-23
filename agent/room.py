@@ -19,6 +19,19 @@ def pixels(point_pct, size):
     return [round(v * n / 100, 3) for v, n in zip(point_pct, size, strict=True)]
 
 
+def validate_model_reply(reply, ctx):
+    """Validate both the executable action and the persistent plan."""
+    if not isinstance(reply, dict):
+        raise ValueError("response must be a JSON object")
+    action = validate(reply, ctx, percent=True)
+    route = reply.get("plan")
+    fields = ("global_plan", "current_state", "remaining_plan")
+    if (not isinstance(route, dict) or set(route) != set(fields)
+            or not all(isinstance(v, str) and v.strip() for v in route.values())):
+        raise ValueError("plan must contain exactly three nonempty strings")
+    return action, route
+
+
 class Progress:
     """Camera-only hints. A completed waypoint does not prove physical translation."""
     def __init__(self):
@@ -161,14 +174,24 @@ class Mission:
                 self.ctx["validation_error"] = "Return one complete, concise JSON object without markdown."
                 self.log("保持停车 · 原图重试一次")
                 return self.request()
+            try:
+                a, route = validate_model_reply(reply, self.ctx)
+            except (ValueError, TypeError, KeyError) as exc:
+                self.log(f"响应校验失败 · {exc}", reply=reply, **call)
+                if self.retry:
+                    raise
+                self.retry = True
+                self.ctx["validation_error"] = (
+                    f"Your previous JSON response was rejected: {exc}. The robot is stopped. "
+                    "Return a corrected complete JSON object. action must be authorized and "
+                    "plan must be an object with exactly three nonempty string fields: "
+                    "global_plan, current_state, remaining_plan. Do not use an array.")
+                self.log("保持停车 · 格式纠正重试一次")
+                return self.request()
+            self.retry = False
+            self.ctx.pop("validation_error", None)
             self.log(f"{reply.get('observation','')} · {call['elapsed_ms']} ms · {summarize([call])['total_tokens']} tokens",
                      reply=reply, **call)
-            a = validate(reply, self.ctx, percent=True)
-            route = reply.get("plan")
-            fields = ("global_plan", "current_state", "remaining_plan")
-            if (not isinstance(route, dict) or set(route) != set(fields)
-                    or not all(isinstance(v, str) and v.strip() for v in route.values())):
-                raise ValueError("计划格式错误")
             if not self.route or route["global_plan"] != self.route["global_plan"]:
                 self.log("路线 · " + route["global_plan"])
             refs = reply.get("reference_ids")
