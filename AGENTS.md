@@ -36,3 +36,7 @@
 ## 知识库维护
 
 新增协议、接线、标定或实测结论时，同步更新本文摘要和相关专项文档。注明来源、固件、条件与单位，区分手册、代码、实测和推断。发生冲突时保留差异及复验方法。README 维护操作入口，专项文档保存原始依据和详细步骤。不要把临时现场状态、私人画面或一次性授权写成长期规则。
+
+## Git 提交格式
+
+首次提交为 `first commit`。后续使用 redjue.git-commit-plugin 默认 Angular 模板 `<icon> <type>(<scope>): <subject>`。图标与插件类型对应，英文摘要用小写动词原形开头，末尾不加句号。例如 `🐳 chore(repo): clean up obsolete benchmarks`。
