@@ -170,7 +170,7 @@ def run(root, decide, weak=True, limit=10):
         if i > limit:
             break
         ids = sorted(set(range(1,i+1))-hidden)
-        ctx = dict(task="走到白色标签纸箱前", motion_state="STOPPED",
+        ctx = dict(task="Reach the white-labeled box", motion_state="STOPPED",
             event=event,current_image_id=i,image_ids=ids,consecutive_failures=streak,
             capabilities=capabilities(event,streak,attempts),
             history=[e for e in events if e["event_id"] not in omitted])

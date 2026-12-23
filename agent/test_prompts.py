@@ -10,7 +10,7 @@ from unittest.mock import Mock
 from PIL import Image
 
 from agent import room, runtime
-from agent.prompts import NO_PROGRESS, WAYPOINT, reminders
+from agent.prompts import NO_PROGRESS, WAYPOINT, model_event, reminders
 
 
 class PromptTests(unittest.TestCase):
@@ -47,6 +47,10 @@ class PromptTests(unittest.TestCase):
 
     def test_prompt_protocols(self):
         self.assertTrue(room.PROMPT.isascii() and runtime.PROMPT.isascii())
+        self.assertIn("All model-generated text values must be in English", room.PROMPT)
+        self.assertIn("All model-generated text", runtime.PROMPT)
+        self.assertEqual(model_event("累计进度不足"), "Insufficient cumulative progress")
+        self.assertTrue(model_event("未知中文事件").isascii())
         self.assertNotIn("manual_move", room.PROMPT)
         self.assertNotIn("point_pct", runtime.PROMPT)
         ctx = dict(current_image_id=9, capabilities={"move_to": True})
@@ -69,6 +73,20 @@ class PromptTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "exactly three"):
             room.validate_model_reply(reply, ctx)
+
+    def test_room_context_translates_board_events(self):
+        buffer = io.BytesIO()
+        self.frame.save(buffer, "JPEG")
+        m = room.Mission.__new__(room.Mission)
+        m.folder = Path(tempfile.mkdtemp())
+        m.task = "走到箱子"
+        m.progress, m.route, m.previous = room.Progress(), None, {"type": "move_to"}
+        m.events, m.images, m.references = [], [], []
+        m.log, m.request = Mock(), Mock()
+        m.plan(base64.b64encode(buffer.getvalue()), "累计进度不足")
+        self.assertEqual(m.ctx["event"], "Insufficient cumulative progress")
+        self.assertEqual(m.ctx["history"][0]["event"], "Insufficient cumulative progress")
+        self.assertEqual(m.ctx["progress"]["last_move_result"], "Insufficient cumulative progress")
 
     def test_pin_before_trim_and_keep_stable_prefix(self):
         buffer = io.BytesIO()

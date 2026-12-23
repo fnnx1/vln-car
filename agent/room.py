@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageStat
 
-from agent.prompts import ROOM as PROMPT, NO_PROGRESS, reminders
+from agent.prompts import ROOM as PROMPT, NO_PROGRESS, model_event, reminders
 from agent.runtime import cloud, encode, summarize, validate
 
 TURN_MS = {"min_ms": 300, "max_ms": 1800}
@@ -47,7 +47,7 @@ class Progress:
         if action == "move_to":
             self.views.clear()
             self.steps = 0
-            self.last_result = event
+            self.last_result = model_event(event)
             self.stalls = self.stalls + 1 if event == NO_PROGRESS else 0
         elif action:
             self.steps += 1
@@ -116,7 +116,7 @@ class Mission:
         if progress["consecutive_rotations"] >= 3:
             self.log(f"连续转向 {self.progress.turns} 次 · 重新评估路线")
         self.images.append(path)
-        self.events.append(dict(image_id=i, event=event, previous_action=self.previous))
+        self.events.append(dict(image_id=i, event=model_event(event), previous_action=self.previous))
         # Batch recent frames to keep the request prefix stable between trims.
         if len(self.images) > 8:
             del self.images[:3]
@@ -126,7 +126,8 @@ class Mission:
         ids = sorted(ids)
         self.frames = [self.folder/f"{j:04}.png" for j in ids]
         self.retry = False
-        self.ctx = dict(task=self.task, plan=self.route, progress=progress, reference_ids=self.references,
+        self.ctx = dict(task=self.task, plan=self.route, event=model_event(event), progress=progress,
+                        reference_ids=self.references,
                         history=[self.events[j-1] for j in ids], current_image_id=i, motion_state="STOPPED",
                         image_ids=ids, capabilities=dict(move_to=True, finish=True,
                                                                       rotate_left=TURN_MS, rotate_right=TURN_MS,
