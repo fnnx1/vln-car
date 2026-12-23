@@ -3,7 +3,14 @@ extern "C" {
     fn init_ground(points: *const f32, w: f64, d: f64, near: f64, offset: f64) -> i32;
     fn project_xy(x: f64, y: f64, inverse: i32, out: *mut f64) -> f64;
     fn decode(jpg: *const u8, n: i32, dst: *mut u8) -> i32;
-    fn track(prev: *const u8, cur: *const u8, pos: *mut f64, mode: *mut i32, backend: i32) -> i32;
+    fn track_ground(
+        prev: *const u8,
+        cur: *const u8,
+        pos: *mut f64,
+        mode: *mut i32,
+        backend: i32,
+        hint: f64,
+    ) -> i32;
     fn upright(jpg: *const u8, n: i32, dst: *mut u8, cap: i32) -> i32;
 }
 pub fn init() {
@@ -48,7 +55,7 @@ pub fn target(p: Pos) -> Result<Pos, &'static str> {
 }
 pub fn guide() -> Value {
     let band = |w: f64| [[-w, 30.], [w, 30.], [w, 100.], [-w, 100.]].map(pixel);
-    json!({"zone":band(80.),"straight":band(6.),"far":100})
+    json!({"zone":band(80.),"straight":band(control::ALIGN_CM),"far":100})
 }
 pub fn image(jpg: &[u8]) -> Vec<u8> {
     let mut buf = vec![0; 320 * 240];
@@ -75,16 +82,17 @@ pub fn rotate(jpg: &[u8]) -> Option<Vec<u8>> {
     Some(buf)
 }
 // Single vision worker owns the DMA. Main never passes arbitrary byte slices.
-pub fn estimate(a: &Frame, b: &Frame, mut p: Pos, backend: i32) -> (Pos, i32, bool) {
+pub fn estimate(a: &Frame, b: &Frame, mut p: Pos, backend: i32, hint: f64) -> (Pos, i32, bool) {
     assert_eq!((a.gray.len(), b.gray.len()), (76800, 76800));
     let mut mode = 0;
     let count = unsafe {
-        track(
+        track_ground(
             a.gray.as_ptr(),
             b.gray.as_ptr(),
             p.as_mut_ptr(),
             &mut mode,
             backend,
+            hint,
         )
     };
     (p, count, mode == 1)

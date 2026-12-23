@@ -187,15 +187,36 @@ static double median(vector<double> &a) {
   sort(a.begin(), a.end());
   return .5 * (a[a.size() / 2] + a[(a.size() - 1) / 2]);
 }
-static int match_ground(Mat a, Mat b, Points p, int mode, double *pos) {
+// Initialize each flow direction independently in calibrated ground space.
+// Do not feed original points to the reverse pass as the expected solution.
+static Points shift_floor(Points p, double dy) {
+  for (auto &v : p)
+    v *= 2;
+  perspectiveTransform(p, p, H);
+  for (auto &v : p)
+    v.y += dy;
+  perspectiveTransform(p, p, invH);
+  for (auto &v : p)
+    v *= .5;
+  return p;
+}
+static int match_ground(Mat a, Mat b, const Points &p, int mode, double *pos,
+                        int level, int window, double hint) {
   if (p.size() < 10)
     return 0;
   Points q, back, u, v;
   vector<uchar> ok, rev, in;
   vector<float> err;
   TermCriteria crit(3, 15, .02);
-  calcOpticalFlowPyrLK(a, b, p, q, ok, err, Size(15, 15), 1, crit);
-  calcOpticalFlowPyrLK(b, a, q, back, rev, noArray(), Size(15, 15), 1, crit);
+  int flags = hint > 0 ? OPTFLOW_USE_INITIAL_FLOW : 0;
+  if (flags)
+    q = shift_floor(p, -hint);
+  calcOpticalFlowPyrLK(a, b, p, q, ok, err, Size(window, window), level, crit,
+                       flags);
+  if (flags)
+    back = shift_floor(q, hint);
+  calcOpticalFlowPyrLK(b, a, q, back, rev, noArray(), Size(window, window),
+                       level, crit, flags);
   for (size_t i = 0; i < p.size(); i++) {
     if (ok[i] && rev[i] && err[i] < 20 && norm(back[i] - p[i]) < 1 &&
         pointPolygonTest(poly[mode], q[i] * 2, false) >= 0) {
@@ -238,26 +259,62 @@ static int match_ground(Mat a, Mat b, Points p, int mode, double *pos) {
 }
 // backend 0 = original OpenCV operators, 1 = CPU model, 2 = PL,
 // 3 = PL with exact word comparison. No fallback on device failure.
-extern "C" int track(unsigned char *prev, unsigned char *cur, double *pos,
-                     int *mode, int backend) try {
+extern "C" int track_ground(unsigned char *prev, unsigned char *cur,
+                            double *pos, int *mode, int backend,
+                            double hint) try {
   Mat a = gray(prev), b = gray(cur), s;
   if (backend)
     s = score(a, backend);
-  for (int i = 0; i < 2; i++) {
-    *mode = i;
-    Points p;
-    if (!backend)
-      goodFeaturesToTrack(a, p, 48, i ? .0015 : .015, 8, masks[i]);
-    else
-      p = select_points(s, i);
-    int n = match_ground(a, b, p, i, pos);
-    if (n)
-      return n;
+  // Yaw moves features across the image. Straight motion often tracks
+  // better at fine scales, especially on tiles with repeated edges.
+  const bool yaw = abs(pos[0]) >= 2.5;
+  // A blocked wheel or a braking frame can invalidate the extrapolation.
+  // Prefer zero displacement when the ground strip is essentially unchanged.
+  const Rect strip(6, 156, 290, 82);
+  const bool predict = hint >= 0.8 &&
+      norm(a(strip), b(strip), NORM_L1) > 2.0 * strip.area();
+  Points points[2];
+  double best[2] = {};
+  int support = 0;
+  *mode = 1; // Both masks exhausted if no fit is accepted.
+  for (int pass = 0; pass < 5; pass++) {
+    int i = pass % 2;
+    if (pass < 2) {
+      if (!backend)
+        goodFeaturesToTrack(a, points[i], 48, i ? .0015 : .015, 8, masks[i]);
+      else
+        points[i] = select_points(s, i);
+    }
+    const bool seeded = predict && pass < 2;
+    const int level =
+        seeded ? 1 : (pass == 4 ? 2 : ((pass < 2) == yaw ? 3 : 1));
+    double candidate[] = {pos[0], pos[1]};
+    int n = match_ground(a, b, points[i], i, candidate, level,
+                         pass == 4 ? 23 : 15, seeded ? hint : 0);
+    if (seeded && n < 12)
+      continue;
+    if (n > support) {
+      support = n;
+      *mode = i;
+      copy_n(candidate, 2, best);
+    }
+    // Repeated grout edges can produce a plausible but spurious yaw.
+    // Cross-check large lateral jumps against a different mask and scale.
+    if (support && (yaw || abs(best[0] - pos[0]) < 1.5 || pass >= 2))
+      break;
   }
-  return 0;
+  if (support)
+    copy_n(best, 2, pos);
+  return support;
 } catch (const exception &e) {
   fprintf(stderr, "%s\n", e.what());
   return -1;
 } catch (...) {
   return -1;
+}
+
+// Keep the standalone replay and DMA verifier ABI.
+extern "C" int track(unsigned char *prev, unsigned char *cur, double *pos,
+                     int *mode, int backend) {
+  return track_ground(prev, cur, pos, mode, backend, 0.);
 }

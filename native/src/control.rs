@@ -1,4 +1,5 @@
 // All inputs are monotonic seconds and centimetres. No direct I/O here.
+pub const ALIGN_CM: f64 = 2.5;
 pub type Pos = [f64; 2];
 #[derive(Default)]
 pub struct Planner {
@@ -19,6 +20,14 @@ pub enum Action {
 }
 use Action::*;
 impl Planner {
+    // A search hint only. Never advance the goal on a prediction.
+    pub fn forward_hint(&self, dt: f64) -> f64 {
+        if self.direction == Some(0.) && (0.015..=0.35).contains(&dt) {
+            (self.speed[1] * dt).clamp(0., 6.)
+        } else {
+            0.
+        }
+    }
     pub fn pause(&mut self, now: f64) {
         self.brake = Some(now);
         self.still = 0;
@@ -52,7 +61,9 @@ impl Planner {
         self.last = Some((ts, p));
         let [x, y] = p;
         let d = x.hypot(y);
-        if d <= 5. {
+        // Leave 1 cm for projection/flow error. Never creep past the
+        // existing longitudinal stop line to chase a lateral residual.
+        if d <= 4. || (y <= 3.5 && d <= 5.) {
             return Stop("已进入车头前缘 5 cm 范围");
         }
         if !d.is_finite() || y < 0. || d > 120. {
@@ -72,11 +83,11 @@ impl Planner {
             self.speed = [0.; 2];
             self.prior = None;
         }
-        let dir = self
-            .direction
-            .get_or_insert_with(|| if x.abs() >= 6. { x.signum() } else { 0. });
+        let dir =
+            self.direction
+                .get_or_insert_with(|| if x.abs() >= ALIGN_CM { x.signum() } else { 0. });
         if *dir != 0. && !moving {
-            if x.abs() < 6. {
+            if x.abs() < ALIGN_CM {
                 *dir = 0.
             } else if x * *dir < 0. {
                 return Stop("转向越过目标，请重新选点");
@@ -96,7 +107,7 @@ impl Planner {
         let (axis, sign) = if yaw { (0, *dir) } else { (1, 1.) };
         let speed = (self.speed[axis] * sign).max(0.);
         let lead = (speed * ((now - ts).max(0.) + 0.18)).min(if yaw { 10. } else { 5. });
-        if yaw && x * sign <= 2. + lead {
+        if yaw && moving && x * sign <= 1. + lead {
             return Brake("转向制动，等待停稳");
         }
         if let Some((old, i, s, start)) = self.prior {
@@ -174,6 +185,21 @@ mod tests {
             assert_eq!(p.step([0., 45.], 0.9, 1., true, false, 0), Drive(b'w'));
             assert!(matches!(p.step([x, y], t - 0.1, t, true, true, 1), Stop(_)));
         }
+    }
+    #[test]
+    fn small_offset_and_arrival_margin() {
+        let mut p = Planner::default();
+        assert_eq!(p.step([3., 60.], 1., 1., true, false, 0), Drive(b'r'));
+        let mut p = Planner::default();
+        assert_eq!(p.step([1., 4.6], 1., 1., true, false, 0), Drive(b'W'));
+        assert!(matches!(
+            p.step([1., 3.6], 1.1, 1.1, true, true, 1),
+            Stop(_)
+        ));
+        assert!(matches!(
+            p.step([3., 3.5], 1.2, 1.2, true, false, 2),
+            Stop(_)
+        ));
     }
     #[test]
     fn no_reversal() {

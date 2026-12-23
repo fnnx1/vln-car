@@ -1,5 +1,7 @@
 mod control;
 mod http;
+#[cfg(not(target_arch = "arm"))]
+mod sim;
 mod survey;
 mod vision;
 use control::{Action, Planner, Pos};
@@ -40,6 +42,7 @@ struct State {
     valid: i32,
     wide: bool,
     misses: u32,
+    rejected: Option<Arc<Frame>>,
     steps: u32,
     lease: f64,
     stationary_after: f64,
@@ -74,6 +77,7 @@ impl State {
         self.turn = None;
         self.goal = None;
         self.prev = None;
+        self.rejected = None;
         self.planner = Planner::default();
         self.id += 1;
         self.msg = msg.into();
@@ -162,7 +166,7 @@ impl State {
                 self.valid = 0;
                 self.misses = 0;
                 self.steps = 0;
-                self.msg = if p[0].abs() < 6. {
+                self.msg = if p[0].abs() < control::ALIGN_CM {
                     "跟踪中"
                 } else if p[0] < 0. {
                     "按住后先向左转，再直行"
@@ -242,6 +246,7 @@ impl State {
             if self.motor.is_some() {
                 self.brake()
             }
+            self.rejected = Some(f);
             self.misses += 1;
             if self.misses > 6 {
                 self.stop("重匹配失败")
@@ -254,6 +259,7 @@ impl State {
             self.msg = "已恢复跟踪".into()
         }
         self.misses = 0;
+        self.rejected = None;
         self.valid = n;
         self.goal = Some(p);
         let ts = f.ts;
@@ -302,8 +308,16 @@ fn update(shared: &Shared, f: Arc<Frame>, backend: i32) {
         }
     } else if let (Some(p), Some(a)) = (s.goal, s.prev.clone()) {
         let id = s.id;
+        let hint = s.planner.forward_hint(f.ts - a.ts);
+        let rejected = s.rejected.clone();
         drop(s);
-        let result = vision::estimate(&a, &f, p, backend);
+        // Same target and reference, same pixels: count the miss without
+        // running identical flow searches again. New frames still retry.
+        let result = if rejected.is_some_and(|last| last.gray == f.gray) {
+            (p, 0, true)
+        } else {
+            vision::estimate(&a, &f, p, backend, hint)
+        };
         let mut s = shared.lock().unwrap();
         if result.1 < 0 {
             s.stop("视觉硬件异常");
@@ -368,6 +382,11 @@ fn source() -> (String, i32, impl FnMut() -> Frame) {
     (port.into(), 2, vision::camera())
 }
 fn main() {
+    #[cfg(not(target_arch = "arm"))]
+    if std::env::args().nth(1).as_deref() == Some("--room") {
+        vision::init();
+        return sim::run();
+    }
     vision::init();
     let (port, backend, mut grab) = source();
     let shared = Arc::new(Mutex::new(State {
@@ -376,7 +395,13 @@ fn main() {
         ..State::default()
     }));
     let first = Arc::new(grab());
-    let check = vision::estimate(&first, &first, [0., 45.], if backend == 2 { 3 } else { 1 });
+    let check = vision::estimate(
+        &first,
+        &first,
+        [0., 45.],
+        if backend == 2 { 3 } else { 1 },
+        0.,
+    );
     assert!(check.1 >= 0);
     http::serve(shared.clone());
     loop {
@@ -413,6 +438,25 @@ mod tests {
             s.apply(frame(i, 0.05), (p, 0, true));
         }
         assert!(s.goal.is_none());
+        assert!(s.motor.is_none());
+    }
+    #[test]
+    fn duplicate_rejected_frame_never_advances_or_rearms() {
+        let target = [0., 45.];
+        let state = Arc::new(Mutex::new(State {
+            goal: Some(target),
+            prev: Some(frame(1, 0.1)),
+            rejected: Some(frame(2, 0.05)),
+            misses: 1,
+            ..State::default()
+        }));
+        // Empty test buffers are identical. Calling the C++ matcher would
+        // trip the frame-length assertion in vision::estimate.
+        update(&state, frame(3, 0.), 1);
+        let s = state.lock().unwrap();
+        assert_eq!(s.goal, Some(target));
+        assert_eq!(s.prev.as_ref().unwrap().seq, 1);
+        assert_eq!(s.misses, 2);
         assert!(s.motor.is_none());
     }
     #[test]

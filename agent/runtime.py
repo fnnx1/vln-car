@@ -51,11 +51,11 @@ def timeline(ctx, images):
     return parts
 
 
-def cloud(key, ctx, images, layout=timeline):
+def cloud(key, ctx, images, layout=timeline, system=PROMPT):
     content = layout(ctx, images)
     body = dict(model="deepseek-flash", thinking={"type":"disabled"},
                 response_format={"type":"json_object"}, max_tokens=512,
-                messages=[dict(role="system", content=PROMPT), dict(role="user", content=content)])
+                messages=[dict(role="system", content=system), dict(role="user", content=content)])
     req = urllib.request.Request("https://api.deepseek.com/chat/completions",
         encode(body).encode(), {"Authorization":"Bearer " + key, "Content-Type":"application/json"})
     with urllib.request.urlopen(req, timeout=40) as resp:
@@ -71,7 +71,7 @@ def capabilities(event, streak, attempts):
                                    attempts_left=3-attempts)
     return caps
 
-def validate(reply, ctx):
+def validate(reply, ctx, *, percent=False):
     if not isinstance(reply, dict) or not isinstance(reply.get("action"), dict):
         raise ValueError("缺少动作")
     a = reply["action"]
@@ -79,17 +79,24 @@ def validate(reply, ctx):
     cap = ctx["capabilities"]
     if not isinstance(k, str) or k not in cap:
         raise ValueError("未授权动作")
-    fields = {"move_to":{"image_id","point"}, "rotate":{"degrees"},
+    field = "point_pct" if percent else "point"
+    fields = {"move_to":{"image_id",field}, "rotate":{"degrees"},
+              "rotate_left":{"duration_ms"}, "rotate_right":{"duration_ms"},
               "manual_move":{"direction","duration_ms"}, "ask_user":{"message"}}
     valid = set(a) == fields.get(k, set()) | {"type"}
     if valid and k == "move_to":
-        p = a["point"]
+        p = a[field]
+        types = (int, float) if percent else (int,)
+        scale = 1 if percent else 10
         valid = (type(a["image_id"]) is int and a["image_id"] == ctx["current_image_id"]
-                 and isinstance(p,list) and len(p)==2 and all(type(v) is int for v in p)
-                 and 250<=p[0]<=750 and 600<=p[1]<=950)
+                 and isinstance(p,list) and len(p)==2 and all(type(v) in types for v in p)
+                 and 25*scale<=p[0]<=75*scale and 60*scale<=p[1]<=95*scale)
     elif valid and k == "manual_move":
         valid = (a["direction"] in cap[k]["directions"] and type(a["duration_ms"]) is int
                  and 0<a["duration_ms"]<=cap[k]["max_duration_ms"])
+    elif valid and k in ("rotate_left", "rotate_right"):
+        valid = (type(a["duration_ms"]) is int
+                 and cap[k]["min_ms"] <= a["duration_ms"] <= cap[k]["max_ms"])
     elif valid and k == "rotate":
         valid = type(a["degrees"]) is int and abs(a["degrees"]) == 30
     elif valid and k == "ask_user":
