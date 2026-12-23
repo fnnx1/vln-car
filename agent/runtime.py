@@ -14,6 +14,10 @@ from PIL import Image, ImageDraw
 
 from agent.prompts import SYNTHETIC as PROMPT
 
+THINKING = {"type": "enabled"}
+REASONING_EFFORT = "low"
+MAX_OUTPUT_TOKENS = 1024
+
 def encode(obj):
     return json.dumps(obj, ensure_ascii=False, allow_nan=False)
 
@@ -42,8 +46,9 @@ def timeline(ctx, images):
 
 def cloud(key, ctx, images, layout=timeline, system=PROMPT):
     content = layout(ctx, images)
-    body = dict(model="deepseek-flash", thinking={"type":"disabled"},
-                response_format={"type":"json_object"}, max_tokens=512,
+    body = dict(model="deepseek-flash", thinking=THINKING,
+                reasoning_effort=REASONING_EFFORT, response_format={"type":"json_object"},
+                max_tokens=MAX_OUTPUT_TOKENS,
                 messages=[dict(role="system", content=system), dict(role="user", content=content)])
     req = urllib.request.Request("https://api.deepseek.com/chat/completions",
         encode(body).encode(), {"Authorization":"Bearer " + key, "Content-Type":"application/json"})
