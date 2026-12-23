@@ -52,6 +52,8 @@ class PromptTests(unittest.TestCase):
         self.assertIn("All model-generated text", runtime.PROMPT)
         self.assertIn("task_model_update", room.PROMPT)
         self.assertIn("previous_action", room.PROMPT)
+        self.assertIn("(0,0) is top left", room.PROMPT)
+        self.assertIn("do not require exhaustive confirmation", room.PROMPT)
         self.assertIn("There is no reliable wheel-speed feedback", room.PROMPT)
         self.assertIn("90 degrees", room.PROMPT)
         self.assertIn("22 cm wide", room.PROMPT)
@@ -157,12 +159,19 @@ class PromptTests(unittest.TestCase):
             turn=None, wheels=[1500] * 4, age=40,
             ground_flow=dict(source_seq=42, last_valid_seq=61, forward_cm=8.5,
                              right_cm=-1.2, yaw_right_deg=2.0, latest_valid=True))
-        move = dict(type="move_to")
+        move = dict(type="move_to", image_id=7, point_pct=[45.0, 70.0])
+        state["ground_flow"]["selected_point"] = dict(
+            pixel_xy=[288.0, 336.0], ground_cm_xy=[1.5, 51.2])
         feedback = room.Mission.feedback(state, "Stopped", move, 42)
         self.assertEqual(feedback["ground_flow"]["forward_cm"], 8.5)
         self.assertEqual(feedback["active_target_pixel"], [340, 210])
         self.assertEqual(feedback["active_target_ground_cm"], [3.0, 55.0])
+        self.assertEqual(feedback["selected_point"], dict(
+            image_id=7, percent_xy=[45.0, 70.0],
+            pixel_xy=[288.0, 336.0], ground_cm_xy=[1.5, 51.2]))
+        self.assertEqual(room.pixels([45.0, 70.0], (640, 480)), [288.0, 336.0])
         self.assertIsNone(room.Mission.feedback(state, "Stopped", move, 43)["ground_flow"])
+        self.assertIsNone(room.Mission.feedback(state, "Stopped", move, 43)["selected_point"])
         self.assertIsNone(room.Mission.feedback(
             state, "Observation only", dict(type="observe"), None)["ground_flow"])
         self.assertIsNone(room.Mission.feedback(

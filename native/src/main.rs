@@ -162,11 +162,10 @@ impl State {
                 }
                 self.stop("目标未选定");
                 self.flow = None;
-                let p = vision::target(
-                    serde_json::from_value(d["p"].clone()).map_err(|_| "目标无效")?,
-                )?;
+                let pixel: Pos = serde_json::from_value(d["p"].clone()).map_err(|_| "目标无效")?;
+                let p = vision::target(pixel)?;
                 self.goal = Some(p);
-                self.flow = Some(flow::Flow::new(f.seq));
+                self.flow = Some(flow::Flow::new(f.seq, pixel, p));
                 self.prev = Some(f);
                 self.valid = 0;
                 self.misses = 0;

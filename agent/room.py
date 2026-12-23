@@ -315,11 +315,21 @@ class Mission:
         if (not action or action.get("type") != "move_to" or not isinstance(flow, dict)
                 or source_seq is None or flow.get("source_seq") != source_seq):
             flow = None
+        selected_point = None
+        if flow is not None:
+            flow = flow.copy()
+            measured = flow.pop("selected_point", None)
+            if isinstance(measured, dict):
+                selected_point = dict(
+                    image_id=action.get("image_id"),
+                    percent_xy=action.get("point_pct"),
+                    pixel_xy=measured.get("pixel_xy"),
+                    ground_cm_xy=measured.get("ground_cm_xy"))
         return dict(
             action=action, outcome=model_event(event), controller_active=bool(state.get("active")),
             tracking_steps=state.get("steps"), valid_features=state.get("valid"),
             active_target_pixel=state.get("dot"), active_target_ground_cm=state.get("xy"),
-            ground_flow=flow, turn_command=state.get("turn"),
+            selected_point=selected_point, ground_flow=flow, turn_command=state.get("turn"),
             final_wheel_command=state.get("wheels"), wheel_speed_measured=False,
             frame_age_ms=state.get("age"))
 

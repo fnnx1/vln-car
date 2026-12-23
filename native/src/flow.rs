@@ -3,6 +3,8 @@ use serde_json::{json, Value};
 
 pub struct Flow {
     source_seq: u32,
+    selected_pixel: [f64; 2],
+    selected_ground_cm: [f64; 2],
     last_attempt_seq: Option<u32>,
     last_seq: u32,
     c: f64,
@@ -18,9 +20,11 @@ pub struct Flow {
 }
 
 impl Flow {
-    pub fn new(seq: u32) -> Self {
+    pub fn new(seq: u32, selected_pixel: [f64; 2], selected_ground_cm: [f64; 2]) -> Self {
         Self {
             source_seq: seq,
+            selected_pixel,
+            selected_ground_cm,
             last_attempt_seq: None,
             last_seq: seq,
             c: 1.,
@@ -58,6 +62,10 @@ impl Flow {
             "source": "ground_lk_ransac",
             "source_seq": self.source_seq, "last_valid_seq": available.then_some(self.last_seq),
             "last_attempt_seq": self.last_attempt_seq,
+            "selected_point": {
+                "pixel_xy": self.selected_pixel,
+                "ground_cm_xy": self.selected_ground_cm
+            },
             "reference_frame": "action_start_front_edge_center_x_right_y_forward",
             "right_cm": available.then_some(-(self.c*self.x+self.s*self.y)),
             "forward_cm": available.then_some(self.s*self.x-self.c*self.y),
@@ -78,15 +86,18 @@ mod tests {
     }
     #[test]
     fn unavailable_and_reset() {
-        let mut f = Flow::new(10);
+        let mut f = Flow::new(10, [300., 350.], [2., 48.]);
         f.record(11, 0, [0.; 4]);
         assert!(f.summary()["forward_cm"].is_null());
         assert_eq!(f.summary()["rejected_updates"], 1);
-        assert!(Flow::new(12).summary()["last_valid_seq"].is_null());
+        let fresh = Flow::new(12, [300., 350.], [2., 48.]).summary();
+        assert!(fresh["last_valid_seq"].is_null());
+        assert_eq!(fresh["selected_point"]["pixel_xy"], json!([300., 350.]));
+        assert_eq!(fresh["selected_point"]["ground_cm_xy"], json!([2., 48.]));
     }
     #[test]
     fn stationary_and_translation() {
-        let mut f = Flow::new(1);
+        let mut f = Flow::new(1, [300., 350.], [2., 48.]);
         f.record(2, 12, [1., 0., 0., 0.]);
         near(&f.summary(), "forward_cm", 0.);
         f.record(3, 10, [1., 0., -2., -5.]);
@@ -97,7 +108,7 @@ mod tests {
     #[test]
     fn turn_then_forward() {
         for sign in [-1., 1.] {
-            let mut f = Flow::new(1);
+            let mut f = Flow::new(1, [300., 350.], [2., 48.]);
             // Small per-frame rotations compose to a quarter turn.
             let a = sign * std::f64::consts::FRAC_PI_2 / 20.;
             for seq in 2..22 {
@@ -111,7 +122,7 @@ mod tests {
     }
     #[test]
     fn failure_then_recovery_counts_once() {
-        let mut f = Flow::new(1);
+        let mut f = Flow::new(1, [300., 350.], [2., 48.]);
         f.record(2, 9, [1., 0., 0., -2.]);
         f.record(3, 0, [0.; 4]);
         assert_eq!(f.summary()["latest_valid"], false);
