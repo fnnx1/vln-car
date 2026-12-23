@@ -1,4 +1,5 @@
 mod control;
+mod flow;
 mod http;
 #[cfg(not(target_arch = "arm"))]
 mod sim;
@@ -48,6 +49,7 @@ struct State {
     stationary_after: f64,
     msg: String,
     planner: Planner,
+    flow: Option<flow::Flow>,
     motor: Option<Child>,
     port: String,
 }
@@ -149,6 +151,7 @@ impl State {
                     "已选择右转"
                 });
                 self.turn = Some(k);
+                self.flow = None;
                 self.steps = 0;
                 self.valid = 0;
             }
@@ -158,10 +161,12 @@ impl State {
                     return Err("画面过期，请重新选择");
                 }
                 self.stop("目标未选定");
+                self.flow = None;
                 let p = vision::target(
                     serde_json::from_value(d["p"].clone()).map_err(|_| "目标无效")?,
                 )?;
                 self.goal = Some(p);
+                self.flow = Some(flow::Flow::new(f.seq));
                 self.prev = Some(f);
                 self.valid = 0;
                 self.misses = 0;
@@ -314,7 +319,7 @@ fn update(shared: &Shared, f: Arc<Frame>, backend: i32) {
         // Same target and reference, same pixels: count the miss without
         // running identical flow searches again. New frames still retry.
         let result = if rejected.is_some_and(|last| last.gray == f.gray) {
-            (p, 0, true)
+            (p, 0, true, [0.; 4])
         } else {
             vision::estimate(&a, &f, p, backend, hint)
         };
@@ -325,7 +330,11 @@ fn update(shared: &Shared, f: Arc<Frame>, backend: i32) {
         }
         // A concurrent release or new selection invalidates the in-flight estimate.
         if s.id == id {
-            s.apply(f, result)
+            let (point, n, wide, transform) = result;
+            if let Some(flow) = &mut s.flow {
+                flow.record(f.seq, n, transform);
+            }
+            s.apply(f, (point, n, wide))
         }
     }
 }

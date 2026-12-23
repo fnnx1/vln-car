@@ -255,11 +255,16 @@ static int match_ground(Mat a, Mat b, const Points &p, int mode, double *pos,
   double a0 = pos[0], a1 = pos[1];
   pos[0] = c * a0 - s * a1 + x;
   pos[1] = s * a0 + c * a1 + y;
+  pos[2] = c;
+  pos[3] = s;
+  pos[4] = x;
+  pos[5] = y;
   return hits.size();
 }
 // backend 0 = original OpenCV operators, 1 = CPU model, 2 = PL,
 // 3 = PL with exact word comparison. No fallback on device failure.
-extern "C" int track_ground(unsigned char *prev, unsigned char *cur,
+// Output: updated target followed by the accepted ground transform c,s,x,y.
+extern "C" int track_ground_flow(unsigned char *prev, unsigned char *cur,
                             double *pos, int *mode, int backend,
                             double hint) try {
   Mat a = gray(prev), b = gray(cur), s;
@@ -274,7 +279,7 @@ extern "C" int track_ground(unsigned char *prev, unsigned char *cur,
   const bool predict = hint >= 0.8 &&
       norm(a(strip), b(strip), NORM_L1) > 2.0 * strip.area();
   Points points[2];
-  double best[2] = {};
+  double best[6] = {};
   int support = 0;
   *mode = 1; // Both masks exhausted if no fit is accepted.
   for (int pass = 0; pass < 5; pass++) {
@@ -288,7 +293,7 @@ extern "C" int track_ground(unsigned char *prev, unsigned char *cur,
     const bool seeded = predict && pass < 2;
     const int level =
         seeded ? 1 : (pass == 4 ? 2 : ((pass < 2) == yaw ? 3 : 1));
-    double candidate[] = {pos[0], pos[1]};
+    double candidate[6] = {pos[0], pos[1]};
     int n = match_ground(a, b, points[i], i, candidate, level,
                          pass == 4 ? 23 : 15, seeded ? hint : 0);
     if (seeded && n < 12)
@@ -296,7 +301,7 @@ extern "C" int track_ground(unsigned char *prev, unsigned char *cur,
     if (n > support) {
       support = n;
       *mode = i;
-      copy_n(candidate, 2, best);
+      copy_n(candidate, 6, best);
     }
     // Repeated grout edges can produce a plausible but spurious yaw.
     // Cross-check large lateral jumps against a different mask and scale.
@@ -304,7 +309,7 @@ extern "C" int track_ground(unsigned char *prev, unsigned char *cur,
       break;
   }
   if (support)
-    copy_n(best, 2, pos);
+    copy_n(best, 6, pos);
   return support;
 } catch (const exception &e) {
   fprintf(stderr, "%s\n", e.what());
@@ -314,6 +319,15 @@ extern "C" int track_ground(unsigned char *prev, unsigned char *cur,
 }
 
 // Keep the standalone replay and DMA verifier ABI.
+extern "C" int track_ground(unsigned char *prev, unsigned char *cur,
+                            double *pos, int *mode, int backend, double hint) {
+  double out[6] = {pos[0], pos[1]};
+  int n = track_ground_flow(prev, cur, out, mode, backend, hint);
+  if (n > 0)
+    copy_n(out, 2, pos);
+  return n;
+}
+
 extern "C" int track(unsigned char *prev, unsigned char *cur, double *pos,
                      int *mode, int backend) {
   return track_ground(prev, cur, pos, mode, backend, 0.);

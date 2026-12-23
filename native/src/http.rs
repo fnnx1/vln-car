@@ -63,6 +63,11 @@ fn handle(mut s: TcpStream, shared: Shared, key: &str) -> io::Result<()> {
                 return reply(s, 503, "text/plain", b"Waiting");
             };
             let mut data = json!({"turn":st.turn.map(char::from),"views":st.shots.len(),"fixed":true,"seq":f.seq,"age":((now()-f.ts)*1000.).round(),"live":true,"ready":true,"msg":st.msg,"id":st.id,"guide":vision::guide(),"poly":[[110,475],[510,475],[470,345],[140,345]],"xy":st.goal,"dot":st.goal.map(vision::pixel),"mode":if st.wide{"扩区"}else{"局部"},"valid":st.valid,"steps":st.steps});
+            data["ground_flow"] = st
+                .flow
+                .as_ref()
+                .map(flow::Flow::summary)
+                .unwrap_or(Value::Null);
             drop(st);
             data["jpg"] = Value::String(STANDARD.encode(&f.jpg));
             data

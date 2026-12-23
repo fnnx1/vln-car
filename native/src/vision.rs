@@ -3,7 +3,7 @@ extern "C" {
     fn init_ground(points: *const f32, w: f64, d: f64, near: f64, offset: f64) -> i32;
     fn project_xy(x: f64, y: f64, inverse: i32, out: *mut f64) -> f64;
     fn decode(jpg: *const u8, n: i32, dst: *mut u8) -> i32;
-    fn track_ground(
+    fn track_ground_flow(
         prev: *const u8,
         cur: *const u8,
         pos: *mut f64,
@@ -82,20 +82,32 @@ pub fn rotate(jpg: &[u8]) -> Option<Vec<u8>> {
     Some(buf)
 }
 // Single vision worker owns the DMA. Main never passes arbitrary byte slices.
-pub fn estimate(a: &Frame, b: &Frame, mut p: Pos, backend: i32, hint: f64) -> (Pos, i32, bool) {
+pub fn estimate(
+    a: &Frame,
+    b: &Frame,
+    p: Pos,
+    backend: i32,
+    hint: f64,
+) -> (Pos, i32, bool, [f64; 4]) {
     assert_eq!((a.gray.len(), b.gray.len()), (76800, 76800));
     let mut mode = 0;
+    let mut out = [p[0], p[1], 0., 0., 0., 0.];
     let count = unsafe {
-        track_ground(
+        track_ground_flow(
             a.gray.as_ptr(),
             b.gray.as_ptr(),
-            p.as_mut_ptr(),
+            out.as_mut_ptr(),
             &mut mode,
             backend,
             hint,
         )
     };
-    (p, count, mode == 1)
+    (
+        [out[0], out[1]],
+        count,
+        mode == 1,
+        [out[2], out[3], out[4], out[5]],
+    )
 }
 #[cfg(target_arch = "arm")]
 pub fn camera() -> impl FnMut() -> Frame {

@@ -116,6 +116,7 @@ class Mission:
         self.owner = None
         self.last_frame_received = None
         self.motion_feedback = None
+        self.motion_source_seq = None
 
     def log(self, message, **data):
         line = time.strftime("%H:%M:%S") + "  " + message
@@ -264,6 +265,7 @@ class Mission:
             self.log("剩余 · " + route["remaining_plan"])
             self.previous = a
             if a["type"] in ("rotate_left", "rotate_right"):
+                self.motion_source_seq = None
                 self.direction = "l" if a["type"] == "rotate_left" else "r"
                 self.phase = "转向观察"
                 self.deadline = now + a["duration_ms"] / 1000
@@ -271,6 +273,7 @@ class Mission:
                 self.log(f"{label} · {a['duration_ms']} ms")
                 return dict(op="turn", id=state["id"], dir=self.direction)
             if a["type"] == "move_to":
+                self.motion_source_seq = state["seq"]
                 x, y = a["point_pct"]
                 point = pixels(a["point_pct"], self.size)
                 self.log(f"选点 [{x}%, {y}%] → {point} px", pixels=point)
@@ -278,7 +281,7 @@ class Mission:
                 self.deadline = now+15
                 return dict(op="target", seq=state["seq"], p=point)
             if a["type"] == "observe":
-                observation_feedback = self.feedback(state, "Observation only", a)
+                observation_feedback = self.feedback(state, "Observation only", a, None)
                 self.plan(data["jpg"], "重新观察", state, observation_feedback)
             else:
                 self.end(a.get("message", "模型判断抵达 · finish"))
@@ -300,17 +303,23 @@ class Mission:
             if state["valid"] >= 8:
                 return dict(op="hold", id=state["id"], tick=state["seq"])
         elif self.phase == "停车中" and now >= self.after and not state["active"]:
-            self.motion_feedback = self.feedback(state, self.event, self.previous)
+            self.motion_feedback = self.feedback(state, self.event, self.previous,
+                                                 self.motion_source_seq)
             self.plan(data["jpg"], self.event, state, self.motion_feedback)
         self.last = now
 
     @staticmethod
-    def feedback(state, event, action):
+    def feedback(state, event, action, source_seq=None):
         """Report controller/tracker outputs without presenting commands as odometry."""
+        flow = state.get("ground_flow")
+        if (not action or action.get("type") != "move_to" or not isinstance(flow, dict)
+                or source_seq is None or flow.get("source_seq") != source_seq):
+            flow = None
         return dict(
             action=action, outcome=model_event(event), controller_active=bool(state.get("active")),
             tracking_steps=state.get("steps"), valid_features=state.get("valid"),
-            active_target_pixel=state.get("xy"), turn_command=state.get("turn"),
+            active_target_pixel=state.get("dot"), active_target_ground_cm=state.get("xy"),
+            ground_flow=flow, turn_command=state.get("turn"),
             final_wheel_command=state.get("wheels"), wheel_speed_measured=False,
             frame_age_ms=state.get("age"))
 

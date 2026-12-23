@@ -151,6 +151,23 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(event["motion_feedback"]["tracking_steps"], 9)
         self.assertEqual(mission.ctx["task_model"], mission.task_model)
 
+    def test_flow_feedback_is_bound_to_matching_move_and_frame(self):
+        state = dict(
+            active=False, steps=12, valid=15, xy=[3.0, 55.0], dot=[340, 210],
+            turn=None, wheels=[1500] * 4, age=40,
+            ground_flow=dict(source_seq=42, last_valid_seq=61, forward_cm=8.5,
+                             right_cm=-1.2, yaw_right_deg=2.0, latest_valid=True))
+        move = dict(type="move_to")
+        feedback = room.Mission.feedback(state, "Stopped", move, 42)
+        self.assertEqual(feedback["ground_flow"]["forward_cm"], 8.5)
+        self.assertEqual(feedback["active_target_pixel"], [340, 210])
+        self.assertEqual(feedback["active_target_ground_cm"], [3.0, 55.0])
+        self.assertIsNone(room.Mission.feedback(state, "Stopped", move, 43)["ground_flow"])
+        self.assertIsNone(room.Mission.feedback(
+            state, "Observation only", dict(type="observe"), None)["ground_flow"])
+        self.assertIsNone(room.Mission.feedback(
+            state, "Turn ended", dict(type="rotate_right"), None)["ground_flow"])
+
     def test_cloud_thinking_and_retry_budgets(self):
         class Response:
             def __enter__(self):

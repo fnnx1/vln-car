@@ -38,6 +38,7 @@ pub fn run() {
             "{}",
             json!({
                 "seq":seq,"id":s.id,"valid":s.valid,"msg":s.msg,"error":error,
+                "ground_flow":s.flow.as_ref().map(flow::Flow::summary),
                 "steps":s.steps,"turn":s.turn.map(char::from),"xy":s.goal,
                 "dot":s.goal.map(vision::pixel),"active":s.motor.is_some()
             })
