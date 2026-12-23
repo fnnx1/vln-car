@@ -73,7 +73,7 @@ class Handler(SimpleHTTPRequestHandler):
         state["wheels"] = wheels if state["active"] else NEUTRAL
         if self.server.agent:
             mission = self.server.mission
-            if data.get("startAgent") and (not mission or mission.phase == "已结束"):
+            if data.get("startAgent") and (not mission or mission.phase == "Finished"):
                 task = data.get("task")
                 key = self.server.key or data.pop("key", "")
                 if not isinstance(task, str) or not 1 <= len(task.strip()) <= 500:
@@ -84,10 +84,10 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_error(409)
                 self.server.key = key.strip()
                 mission = self.server.mission = Mission(self.server.key)
-            if mission and mission.phase != "已结束":
+            if mission and mission.phase != "Finished":
                 mission.step(data, state)
             else:
-                state["agent"] = dict(phase="已结束" if mission else "等待开始",
+                state["agent"] = dict(phase="Finished" if mission else "Waiting",
                                       lines=mission.lines if mission else [], cmd=None)
             state["agent"]["needsKey"] = not self.server.key
             self.server.command = state["agent"].pop("cmd")

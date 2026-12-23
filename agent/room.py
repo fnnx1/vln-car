@@ -27,17 +27,34 @@ def validate_model_reply(reply, ctx, task_model=None):
     """Validate action, plan, and initial or explicitly revised task interpretation."""
     if not isinstance(reply, dict):
         raise ValueError("response must be a JSON object")
+    allowed = {"observation", "plan", "action", "reference_ids",
+               "task_model", "task_model_update", "task_model_update_reason"}
+    if set(reply) - allowed:
+        raise ValueError("response contains unknown fields")
+    observation = reply.get("observation")
+    if not isinstance(observation, str) or not observation.strip() or not observation.isascii():
+        raise ValueError("observation must be nonempty English ASCII text")
+    references = reply.get("reference_ids")
+    if references is not None and (
+            not isinstance(references, list) or any(type(i) is not int for i in references)):
+        raise ValueError("reference_ids must contain only integer image IDs")
     action = validate(reply, ctx, percent=True)
+    if action.get("type") == "ask_user" and not action["message"].isascii():
+        raise ValueError("ask_user.message must use English ASCII text")
     route = reply.get("plan")
     fields = ("global_plan", "current_state", "remaining_plan")
     if (not isinstance(route, dict) or set(route) != set(fields)
             or not all(isinstance(v, str) and v.strip() for v in route.values())):
         raise ValueError("plan must contain exactly three nonempty strings")
+    if not all(v.isascii() for v in route.values()):
+        raise ValueError("plan text must use English ASCII text")
     if task_model is None:
         understanding = reply.get("task_model")
         if (not isinstance(understanding, dict) or set(understanding) != set(TASK_MODEL_FIELDS)
                 or not all(isinstance(v, str) and v.strip() for v in understanding.values())):
             raise ValueError("initial task_model must contain exactly five nonempty strings")
+        if not all(v.isascii() for v in understanding.values()):
+            raise ValueError("task_model text must use English ASCII text")
         if "task_model_update" in reply or "task_model_update_reason" in reply:
             raise ValueError("initial response must use task_model, not task_model_update")
         task_model = dict(understanding)
@@ -52,6 +69,8 @@ def validate_model_reply(reply, ctx, task_model=None):
               and set(update).issubset(TASK_MODEL_FIELDS)
               and all(isinstance(v, str) and v.strip() for v in update.values())
               and isinstance(reason, str) and reason.strip()):
+            if not all(v.isascii() for v in update.values()) or not reason.isascii():
+                raise ValueError("task_model_update text must use English ASCII text")
             task_model = dict(task_model, **update)
         else:
             raise ValueError("task_model_update requires changed fields and a nonempty reason")
@@ -74,7 +93,7 @@ class Progress:
             self.views.clear()
             self.steps = 0
             self.last_result = model_event(event)
-            self.stalls = self.stalls + 1 if event == NO_PROGRESS else 0
+            self.stalls = self.stalls + 1 if model_event(event) == NO_PROGRESS else 0
         elif action:
             self.steps += 1
 
@@ -106,7 +125,7 @@ class Mission:
         self.folder = Path(tempfile.mkdtemp(prefix="room-", dir=Path(__file__).resolve().parents[1]/"runs"))
         print(self.folder.resolve(), flush=True)
         self.pool = ThreadPoolExecutor(1)
-        self.phase = "等待开始"
+        self.phase = "Waiting"
         self.lines, self.events, self.images, self.calls = [], [], [], []
         self.progress = Progress()
         self.previous = None
@@ -127,7 +146,7 @@ class Mission:
             print(encode(dict(line=line, **data)), file=f)
 
     def end(self, msg):
-        self.phase = "已结束"
+        self.phase = "Finished"
         self.log(msg)
         self.key = None
         self.pool.shutdown(wait=False, cancel_futures=True)
@@ -146,9 +165,9 @@ class Mission:
             progress = self.progress.update(i, upright, self.previous, event)
         revisit = progress["possible_view_revisit"]
         if revisit:
-            self.log(f"疑似重复视角 · 图{revisit[0]} 与图{i}")
+            self.log(f"Possible repeated view: images {revisit[0]} and {i}")
         if progress["consecutive_rotations"] >= 3:
-            self.log(f"连续转向 {self.progress.turns} 次 · 重新评估路线")
+            self.log(f"{self.progress.turns} consecutive turns; reconsidering the route")
         self.images.append(path)
         motion = self.motion_feedback if motion_feedback is None else motion_feedback
         self.events.append(dict(
@@ -178,11 +197,11 @@ class Mission:
         notes = reminders(progress, event, trimming=len(self.images) == 8)
         if notes:
             self.ctx["reminders"] = notes
-        self.log(f"#{i:02}  停车观察 · {event}", context=self.ctx)
+        self.log(f"#{i:02}  Stopped for observation: {model_event(event)}", context=self.ctx)
         self.request()
 
     def request(self):
-        self.phase = "模型决策中"
+        self.phase = "Deciding"
         self.started = time.monotonic()
         if self.retry:
             options = dict(thinking=RETRY_THINKING, reasoning_effort=None,
@@ -197,19 +216,19 @@ class Mission:
 
     def tick(self, data, state):
         now = time.monotonic()
-        if self.phase == "已结束":
+        if self.phase == "Finished":
             return
         if not self.owner:
             if not data.get("startAgent"):
                 return
             self.owner = data["session"]
             self.task = data["task"].strip()
-            self.log(self.task, system=PROMPT)
-            self.plan(data["jpg"], "任务开始", state)
+            self.log("Task: " + self.task, system=PROMPT)
+            self.plan(data["jpg"], "Task started", state)
         elif (data["session"] != self.owner or data.get("cancelAgent")
               or now-self.last > 1 or data.get("cmd")):
-            self.end("中止 · 人工操作或相机中断")
-        elif self.phase == "模型决策中" and self.future.done():
+            self.end("Aborted: manual input or camera interruption")
+        elif self.phase == "Deciding" and self.future.done():
             result = self.future.result()
             choice = result["choices"][0]
             call = dict(usage=result.get("usage"), images=len(self.frames),
@@ -221,19 +240,19 @@ class Mission:
                 reply = json.loads(choice["message"]["content"])
             except json.JSONDecodeError:
                 content = choice["message"].get("content") or ""
-                self.log("响应 JSON 无法解析", content_length=len(content), **call)
+                self.log("Could not parse the JSON response", content_length=len(content), **call)
                 if self.retry:
                     raise
                 self.retry = True
                 self.ctx["validation_error"] = (
                     "The previous response was truncated or was not valid JSON. "
                     "Return only a compact complete JSON object, with no markdown or explanation.")
-                self.log("保持停车 · 关闭思考后重试一次")
+                self.log("Staying stopped; retrying once with reasoning disabled")
                 return self.request()
             try:
                 a, route, task_model = validate_model_reply(reply, self.ctx, self.task_model)
             except (ValueError, TypeError, KeyError) as exc:
-                self.log(f"响应校验失败 · {exc}", reply=reply, **call)
+                self.log(f"Response validation failed: {exc}", **call)
                 if self.retry:
                     raise
                 self.retry = True
@@ -242,67 +261,67 @@ class Mission:
                     "Return a corrected complete JSON object. action must be authorized and "
                     "plan must be an object with exactly three nonempty string fields: "
                     "global_plan, current_state, remaining_plan. Do not use an array.")
-                self.log("保持停车 · 格式纠正重试一次")
+                self.log("Staying stopped; retrying once with corrected JSON")
                 return self.request()
             if self.task_model is None:
-                self.log("任务理解 · " + encode(task_model))
+                self.log("Task understanding: " + encode(task_model))
             elif task_model != self.task_model:
-                self.log("任务理解修订 · " + str(reply.get("task_model_update_reason", "")),
+                self.log("Task understanding updated: " + str(reply.get("task_model_update_reason", "")),
                          update=reply.get("task_model_update"))
             self.task_model = task_model
             self.retry = False
             self.ctx.pop("validation_error", None)
-            self.log(f"{reply.get('observation','')} · {call['elapsed_ms']} ms · {summarize([call])['total_tokens']} tokens",
+            self.log(f"{reply['observation']} | {call['elapsed_ms']} ms | {summarize([call])['total_tokens']} tokens",
                      reply=reply, **call)
             if not self.route or route["global_plan"] != self.route["global_plan"]:
-                self.log("路线 · " + route["global_plan"])
+                self.log("Route: " + route["global_plan"])
             refs = reply.get("reference_ids")
             if isinstance(refs, list):
                 self.references = sorted({j for j in refs[:3] if type(j) is int
                                           and j != 1 and j in self.ctx["image_ids"]})
             self.route = route
-            self.log("状态 · " + route["current_state"])
-            self.log("剩余 · " + route["remaining_plan"])
+            self.log("State: " + route["current_state"])
+            self.log("Remaining: " + route["remaining_plan"])
             self.previous = a
             if a["type"] in ("rotate_left", "rotate_right"):
                 self.motion_source_seq = None
                 self.direction = "l" if a["type"] == "rotate_left" else "r"
-                self.phase = "转向观察"
+                self.phase = "Inspecting turn"
                 self.deadline = now + a["duration_ms"] / 1000
-                label = "原地左转" if self.direction == "l" else "原地右转"
-                self.log(f"{label} · {a['duration_ms']} ms")
+                label = "Rotate left" if self.direction == "l" else "Rotate right"
+                self.log(f"{label} | {a['duration_ms']} ms")
                 return dict(op="turn", id=state["id"], dir=self.direction)
             if a["type"] == "move_to":
                 self.motion_source_seq = state["seq"]
                 x, y = a["point_pct"]
                 point = pixels(a["point_pct"], self.size)
-                self.log(f"选点 [{x}%, {y}%] → {point} px", pixels=point)
-                self.phase = "跟踪执行"
+                self.log(f"Selected floor point [{x}%, {y}%] -> {point} px", pixels=point)
+                self.phase = "Moving"
                 self.deadline = now+15
                 return dict(op="target", seq=state["seq"], p=point)
             if a["type"] == "observe":
                 observation_feedback = self.feedback(state, "Observation only", a, None)
-                self.plan(data["jpg"], "重新观察", state, observation_feedback)
+                self.plan(data["jpg"], "Observation refresh", state, observation_feedback)
             else:
-                self.end(a.get("message", "模型判断抵达 · finish"))
-        elif self.phase == "转向观察":
+                self.end(a.get("message", "Model declared task complete (finish)"))
+        elif self.phase == "Inspecting turn":
             if not state["error"] and state["turn"] == self.direction and now < self.deadline:
                 return dict(op="hold", id=state["id"], tick=state["seq"])
-            self.event = state["error"] or ("旋转结束，转角待确认" if state["active"] else state["msg"])
-            self.log(self.event, floor=state)
-            self.phase = "停车中"
+            self.event = state["error"] or ("Rotation ended; heading change is unconfirmed" if state["active"] else state["msg"])
+            self.log(model_event(self.event), floor=state)
+            self.phase = "Stopping"
             self.after = now + .6
             return dict(op="stop")
-        elif self.phase == "跟踪执行":
+        elif self.phase == "Moving":
             if state["error"] or not state["xy"] or now >= self.deadline:
-                self.event = "单步超时" if now >= self.deadline else state["error"] or state["msg"]
-                self.log(f"{self.event} · {state['steps']} 步", floor=state)
-                self.phase = "停车中"
+                self.event = "Step timeout" if now >= self.deadline else state["error"] or state["msg"]
+                self.log(f"{model_event(self.event)} | {state['steps']} steps", floor=state)
+                self.phase = "Stopping"
                 self.after = now+.6
                 return dict(op="stop")
             if state["valid"] >= 8:
                 return dict(op="hold", id=state["id"], tick=state["seq"])
-        elif self.phase == "停车中" and now >= self.after and not state["active"]:
+        elif self.phase == "Stopping" and now >= self.after and not state["active"]:
             self.motion_feedback = self.feedback(state, self.event, self.previous,
                                                  self.motion_source_seq)
             self.plan(data["jpg"], self.event, state, self.motion_feedback)
@@ -337,9 +356,9 @@ class Mission:
         try:
             cmd = self.tick(data, state)
         except Exception as exc:
-            self.end(f"异常停车 · {type(exc).__name__} {getattr(exc,'code','')}")
+            self.end(f"Emergency stop: {type(exc).__name__} {getattr(exc,'code','')}")
             cmd = None
         self.last = time.monotonic()
-        if self.phase == "已结束" and state["active"]:
+        if self.phase == "Finished" and state["active"]:
             cmd = dict(op="stop")
         state["agent"] = dict(phase=self.phase, lines=self.lines, cmd=cmd)

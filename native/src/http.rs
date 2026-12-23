@@ -62,7 +62,7 @@ fn handle(mut s: TcpStream, shared: Shared, key: &str) -> io::Result<()> {
                 drop(st);
                 return reply(s, 503, "text/plain", b"Waiting");
             };
-            let mut data = json!({"turn":st.turn.map(char::from),"views":st.shots.len(),"fixed":true,"seq":f.seq,"age":((now()-f.ts)*1000.).round(),"live":true,"ready":true,"msg":st.msg,"id":st.id,"guide":vision::guide(),"poly":[[110,475],[510,475],[470,345],[140,345]],"xy":st.goal,"dot":st.goal.map(vision::pixel),"mode":if st.wide{"扩区"}else{"局部"},"valid":st.valid,"steps":st.steps});
+            let mut data = json!({"turn":st.turn.map(char::from),"views":st.shots.len(),"fixed":true,"seq":f.seq,"age":((now()-f.ts)*1000.).round(),"live":true,"ready":true,"msg":st.msg,"id":st.id,"guide":vision::guide(),"poly":[[110,475],[510,475],[470,345],[140,345]],"xy":st.goal,"dot":st.goal.map(vision::pixel),"mode":if st.wide{"expanded"}else{"local"},"valid":st.valid,"steps":st.steps});
             data["ground_flow"] = st
                 .flow
                 .as_ref()
@@ -88,7 +88,7 @@ fn handle(mut s: TcpStream, shared: Shared, key: &str) -> io::Result<()> {
             body.resize(len, 0);
             s.read_exact(&mut body[off..])?;
             let result = serde_json::from_slice::<Value>(&body)
-                .map_err(|_| "请求无效")
+                .map_err(|_| "Invalid request")
                 .and_then(|v| shared.lock().unwrap().command(&v));
             match result {
                 Ok(()) => json!({}),

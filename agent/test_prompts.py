@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -67,6 +68,8 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(runtime.RETRY_MAX_OUTPUT_TOKENS, 640)
         self.assertEqual(runtime.RETRY_THINKING, {"type": "disabled"})
         self.assertEqual(model_event("累计进度不足"), "Insufficient cumulative progress")
+        self.assertEqual(model_event("任务开始"), "Task started")
+        self.assertEqual(model_event("重新观察"), "Observation refresh")
         self.assertTrue(model_event("未知中文事件").isascii())
         self.assertNotIn("manual_move", room.PROMPT)
         self.assertNotIn("point_pct", runtime.PROMPT)
@@ -86,11 +89,45 @@ class PromptTests(unittest.TestCase):
         }
         reply = {
             "action": {"type": "rotate_left", "duration_ms": 450},
+            "observation": "The floor is visible.",
             "plan": ["old plan", "state", "next"],
             "task_model": {field: "brief fact" for field in room.TASK_MODEL_FIELDS},
         }
         with self.assertRaisesRegex(ValueError, "exactly three"):
             room.validate_model_reply(reply, ctx)
+
+    def test_model_generated_text_is_english_ascii(self):
+        ctx = dict(current_image_id=1, capabilities={"finish": True})
+        reply = {
+            "observation": "The target is likely reached.",
+            "plan": dict(global_plan="Reach the box.", current_state="Likely at the goal.",
+                         remaining_plan="None"),
+            "action": dict(type="finish"),
+            "task_model": {field: "English task fact" for field in room.TASK_MODEL_FIELDS},
+        }
+        room.validate_model_reply(reply, ctx)
+        invalid = dict(reply, observation="已到达")
+        with self.assertRaisesRegex(ValueError, "English ASCII"):
+            room.validate_model_reply(invalid, ctx)
+        invalid = dict(reply, reference_ids=["中文图片"])
+        with self.assertRaisesRegex(ValueError, "integer image IDs"):
+            room.validate_model_reply(invalid, ctx)
+
+    def test_web_statuses_and_logs_use_ascii_text(self):
+        root = Path(__file__).resolve().parents[1]
+        paths = (
+            "agent/room.py", "agent/runtime.py", "point/index.html", "point/server.py", "point/ground.py",
+            "point/survey.py", "sim/server.py", "sim/room.js",
+            "native/src/main.rs", "native/src/control.rs", "native/src/http.rs",
+            "native/src/sim.rs", "native/src/vision.rs",
+        )
+        for relative in paths:
+            with self.subTest(path=relative):
+                self.assertTrue((root/relative).read_text(encoding="utf8").isascii())
+        html = (root/"sim/index.html").read_text(encoding="utf8")
+        html = re.sub(r"(<textarea\b[^>]*>).*?(</textarea>)", r"\1USER_TASK\2", html,
+                      flags=re.DOTALL)
+        self.assertTrue(html.isascii())
 
     def test_task_model_is_initialized_then_updated_only_explicitly(self):
         ctx = {
@@ -99,12 +136,14 @@ class PromptTests(unittest.TestCase):
         }
         route = {"global_plan": "G", "current_state": "S", "remaining_plan": "R"}
         model = {field: f"initial {field}" for field in room.TASK_MODEL_FIELDS}
-        reply = {"action": {"type": "observe"}, "plan": route, "task_model": model}
+        reply = {"observation": "The view is unchanged.", "action": {"type": "observe"},
+                 "plan": route, "task_model": model}
         _, _, saved = room.validate_model_reply(reply, ctx)
         self.assertEqual(saved, model)
 
         later_ctx = dict(ctx, current_image_id=2)
-        later = {"action": {"type": "observe"}, "plan": route}
+        later = {"observation": "The view is unchanged.", "action": {"type": "observe"},
+                 "plan": route}
         _, _, unchanged = room.validate_model_reply(later, later_ctx, saved)
         self.assertEqual(unchanged, saved)
         later["task_model_update"] = {"constraints_and_unknowns": "New visual evidence"}

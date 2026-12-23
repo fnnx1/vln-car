@@ -85,21 +85,21 @@ impl State {
         self.msg = msg.into();
     }
     fn command(&mut self, d: &Value) -> Result<(), &'static str> {
-        let op = d["op"].as_str().ok_or("请求无效")?;
+        let op = d["op"].as_str().ok_or("Invalid request")?;
         if op == "stop" {
             if self.goal.is_some() || self.turn.is_some() {
-                self.stop("已取消")
+                self.stop("Cancelled")
             }
             return Ok(());
         }
-        let latest = self.history.back().ok_or("等待画面")?.clone();
+        let latest = self.history.back().ok_or("Waiting for a frame")?.clone();
         let frame = |k: &str| {
             self.history
                 .iter()
                 .rev()
                 .find(|f| Some(f.seq as u64) == d[k].as_u64())
                 .cloned()
-                .ok_or("画面过期")
+                .ok_or("Frame expired")
         };
         let t = now();
         let current = d["id"].as_u64() == Some(self.id);
@@ -110,24 +110,24 @@ impl State {
                         || self.goal.is_some()
                             && (self.valid >= 8 || self.lease > 0. && self.misses > 0))
                 {
-                    return Err("目标或跟踪已失效");
+                    return Err("Target or tracking became invalid");
                 }
                 if self.lease > 0. && t > self.lease {
-                    self.stop("按住授权已超时");
-                    return Err("按住授权已超时");
+                    self.stop("Hold authorization timed out");
+                    return Err("Hold authorization timed out");
                 }
                 if !(0.0..=0.65).contains(&(t - frame("tick")?.ts)) {
-                    return Err("控制链路超时");
+                    return Err("Control link timed out");
                 }
                 self.lease = t + 0.48;
             }
             _ if self.lease > 0. || self.motor.is_some() || latest.ts < self.stationary_after => {
-                return Err("先停车并等待半秒")
+                return Err("Stop and wait for half a second")
             }
             "clear" => self.shots.clear(),
             "view" => {
                 if self.shots.len() >= 24 {
-                    return Err("已保存 24 张，请先下载并清空");
+                    return Err("24 views saved; download and clear them first");
                 }
                 if !(0.0..=0.35).contains(&(t - latest.ts))
                     || self
@@ -135,7 +135,7 @@ impl State {
                         .last()
                         .is_some_and(|s| s.seq == latest.seq || s.ts >= latest.ts)
                 {
-                    return Err("请等待新画面");
+                    return Err("Wait for a fresh frame");
                 }
                 self.shots.push(latest);
             }
@@ -143,12 +143,12 @@ impl State {
                 let k = match d["dir"].as_str() {
                     Some("l") => b'l',
                     Some("r") => b'r',
-                    _ => return Err("方向无效"),
+                    _ => return Err("Invalid direction"),
                 };
                 self.stop(if k == b'l' {
-                    "已选择左转"
+                    "Left turn selected"
                 } else {
-                    "已选择右转"
+                    "Right turn selected"
                 });
                 self.turn = Some(k);
                 self.flow = None;
@@ -158,11 +158,12 @@ impl State {
             "target" => {
                 let f = frame("seq")?;
                 if f.ts < self.stationary_after || !(0.0..=0.45).contains(&(t - f.ts)) {
-                    return Err("画面过期，请重新选择");
+                    return Err("Frame expired; select again");
                 }
-                self.stop("目标未选定");
+                self.stop("No target selected");
                 self.flow = None;
-                let pixel: Pos = serde_json::from_value(d["p"].clone()).map_err(|_| "目标无效")?;
+                let pixel: Pos =
+                    serde_json::from_value(d["p"].clone()).map_err(|_| "Invalid target")?;
                 let p = vision::target(pixel)?;
                 self.goal = Some(p);
                 self.flow = Some(flow::Flow::new(f.seq, pixel, p));
@@ -171,15 +172,15 @@ impl State {
                 self.misses = 0;
                 self.steps = 0;
                 self.msg = if p[0].abs() < control::ALIGN_CM {
-                    "跟踪中"
+                    "Tracking"
                 } else if p[0] < 0. {
-                    "按住后先向左转，再直行"
+                    "Turn left first, then move straight"
                 } else {
-                    "按住后先向右转，再直行"
+                    "Turn right first, then move straight"
                 }
                 .into();
             }
-            _ => return Err("目标已失效"),
+            _ => return Err("Target became invalid"),
         }
         Ok(())
     }
@@ -194,7 +195,7 @@ impl State {
         }
         let t = now();
         if self.lease < t || !(0.0..=0.35).contains(&(t - ts)) {
-            self.stop("授权或画面超时");
+            self.stop("Authorization or frame timed out");
             return Ok(());
         }
         self.motor
@@ -206,25 +207,25 @@ impl State {
             .write_all(&[k])?;
         self.steps += 1;
         self.msg = match (k, self.turn.is_some()) {
-            (b'l', true) => "左转中",
-            (b'r', true) => "右转中",
-            (b'l', _) => "左转对准",
-            (b'r', _) => "右转对准",
-            (b'W', _) => "分段直行 w · 减速",
-            _ => "分段直行 w",
+            (b'l', true) => "Turning left",
+            (b'r', true) => "Turning right",
+            (b'l', _) => "Aligning left",
+            (b'r', _) => "Aligning right",
+            (b'W', _) => "Straight segment w; slowing down",
+            _ => "Straight segment w",
         }
         .into();
         Ok(())
     }
     fn check(&mut self, t: f64) {
         if self.lease > 0. && t > self.lease {
-            self.stop("按住授权已超时")
+            self.stop("Hold authorization timed out")
         } else if self
             .motor
             .as_mut()
             .is_some_and(|c| !matches!(c.try_wait(), Ok(None)))
         {
-            self.stop("控制进程停止或跟踪更新超时")
+            self.stop("Control process stopped or tracking update timed out")
         }
     }
     fn brake(&mut self) {
@@ -253,14 +254,14 @@ impl State {
             self.rejected = Some(f);
             self.misses += 1;
             if self.misses > 6 {
-                self.stop("重匹配失败")
+                self.stop("Re-matching failed")
             } else {
-                self.msg = format!("暂停重匹配 {}/6", self.misses)
+                self.msg = format!("Re-matching paused {}/6", self.misses)
             }
             return;
         }
         if self.misses > 0 {
-            self.msg = "已恢复跟踪".into()
+            self.msg = "Tracking recovered".into()
         }
         self.misses = 0;
         self.rejected = None;
@@ -274,7 +275,7 @@ impl State {
         {
             Action::Drive(k) => {
                 if self.drive(k, ts).is_err() {
-                    self.stop("电机通信异常")
+                    self.stop("Motor communication error")
                 }
             }
             Action::Brake(msg) => {
@@ -297,18 +298,18 @@ fn update(shared: &Shared, f: Arc<Frame>, backend: i32) {
     s.check(t);
     if !(0.0..=0.35).contains(&(t - f.ts)) {
         if s.turn.is_some() && s.lease > 0. {
-            s.stop("旋转授权或画面超时")
+            s.stop("Turn authorization or frame timed out")
         } else if s.goal.is_some() {
             if s.motor.is_some() {
                 s.brake()
             }
-            s.msg = "等待新帧".into()
+            s.msg = "Waiting for a new frame".into()
         }
         return;
     }
     if let Some(k) = s.turn {
         if s.lease > 0. && s.drive(k, f.ts).is_err() {
-            s.stop("电机通信异常")
+            s.stop("Motor communication error")
         }
     } else if let (Some(p), Some(a)) = (s.goal, s.prev.clone()) {
         let id = s.id;
@@ -324,7 +325,7 @@ fn update(shared: &Shared, f: Arc<Frame>, backend: i32) {
         };
         let mut s = shared.lock().unwrap();
         if result.1 < 0 {
-            s.stop("视觉硬件异常");
+            s.stop("Vision hardware error");
             panic!("vision failure")
         }
         // A concurrent release or new selection invalidates the in-flight estimate.
@@ -399,7 +400,7 @@ fn main() {
     let (port, backend, mut grab) = source();
     let shared = Arc::new(Mutex::new(State {
         port,
-        msg: "实车待命 · 点选前方地面".into(),
+        msg: "Real-car idle; select a floor point ahead".into(),
         ..State::default()
     }));
     let first = Arc::new(grab());

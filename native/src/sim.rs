@@ -8,7 +8,7 @@ pub fn run() {
     assert!(port.starts_with("/dev/pts/") && port[9..].parse::<u32>().is_ok());
     let shared = Arc::new(Mutex::new(State {
         port,
-        msg: "模拟待命".into(),
+        msg: "Simulation idle".into(),
         ..State::default()
     }));
     for (i, line) in io::stdin().lock().lines().enumerate() {
@@ -44,5 +44,5 @@ pub fn run() {
             })
         );
     }
-    shared.lock().unwrap().stop("模拟关闭");
+    shared.lock().unwrap().stop("Simulator closed");
 }

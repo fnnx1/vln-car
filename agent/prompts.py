@@ -35,10 +35,46 @@ Select exactly one action from capabilities:
 - On insufficient texture retry a different floor point. Only when manual_move appears in capabilities, use it immediately, e.g. {"type":"manual_move","direction":"D","duration_ms":150}. W forward, S backward, A left, D right. Respect max_duration_ms.
 - In this simulation only, use {"type":"finish"} as soon as the target box spans at least 40% of image width and finish is available."""
 
-NO_PROGRESS = "累计进度不足"
-WAYPOINT = "已进入车头前缘 5 cm 范围"
+NO_PROGRESS = "Insufficient cumulative progress"
+WAYPOINT = "Within 5 cm of the selected floor point"
 
 _EVENTS = {
+    "任务开始": "Task started",
+    "重新观察": "Observation refresh",
+    "任务已结束": "Task finished",
+    "模拟关闭": "Simulator closed",
+    "已保存 24 张，请先下载并清空": "24 views saved; download and clear them first",
+    "请等待新画面": "Wait for a fresh frame",
+    "等待画面": "Waiting for a frame",
+    "画面过期": "Frame expired",
+    "画面过期，请重新选择": "Frame expired; select again",
+    "请求无效": "Invalid request",
+    "已选择左转": "Left turn selected",
+    "已选择右转": "Right turn selected",
+    "旋转授权或画面超时": "Turn authorization or frame timed out",
+    "等待停稳": "Waiting for the robot to settle",
+    "直行结束，等待停稳": "Straight segment ended; waiting for the robot to settle",
+    "转向制动，等待停稳": "Braking from a turn; waiting for the robot to settle",
+    "直行提前制动": "Braking early during straight motion",
+    "跳过慢帧，等待新帧": "Skipping a slow frame; waiting for a new frame",
+    "按住后先向左转，再直行": "Turn left first, then move straight",
+    "按住后先向右转，再直行": "Turn right first, then move straight",
+    "左转中": "Turning left",
+    "右转中": "Turning right",
+    "左转对准": "Aligning left",
+    "右转对准": "Aligning right",
+    "分段直行 w · 减速": "Straight segment w; slowing down",
+    "分段直行 w": "Straight segment w",
+    "等待车身停稳": "Waiting for the robot to settle",
+    "请等待停车后的新画面": "Wait for a fresh frame after stopping",
+    "超时，已取消": "Timed out and cancelled",
+    "末段越过目标，请重新选点": "Final alignment overshot; select another point",
+    "末段越过目标": "Final alignment overshot",
+    "横移结束，等待停稳": "Lateral adjustment ended; waiting for the robot to settle",
+    "起点横移": "Initial lateral adjustment",
+    "终点横移": "Final lateral adjustment",
+    "分段直行": "Straight segment",
+    "退出": "Service stopped",
     "累计进度不足": "Insufficient cumulative progress",
     "已进入车头前缘 5 cm 范围": "Within 5 cm of the selected floor point",
     "旋转结束，转角待确认": "Rotation ended; heading change must be verified",
@@ -69,8 +105,9 @@ _EVENTS = {
     "地面纹理不足": "Insufficient ground texture",
     "跟踪丢失": "Tracking lost",
     "跟踪点过于集中": "Tracking points are too concentrated",
-    "模拟待命": "Simulation idle",
     "实车待命 · 点选前方地面": "Real-car idle; select a floor point ahead",
+    "局部": "Local search",
+    "扩区": "Expanded search",
 }
 
 
@@ -84,6 +121,14 @@ def model_event(event):
         return "Re-matching paused " + event.removeprefix("暂停重匹配 ")
     if event.startswith("异常停车 · "):
         return "Emergency stop: " + event.removeprefix("异常停车 · ")
+    if event.startswith("中止 · "):
+        return "Aborted: " + event.removeprefix("中止 · ")
+    if event.startswith("累计进度不足 · "):
+        return "Insufficient cumulative progress " + event.removeprefix("累计进度不足 · ")
+    if event.startswith("方向相反 · "):
+        return "Motion opposite to target " + event.removeprefix("方向相反 · ")
+    if event.startswith("重匹配失败 · "):
+        return "Re-matching failed: " + event.removeprefix("重匹配失败 · ")
     if event.isascii():
         return event
     return "Unrecognized board event; inspect the latest image and motion state"
@@ -105,7 +150,7 @@ def reminders(progress, event, trimming):
     if trimming:
         notes.append("Older views will drop next round. Merge verified facts, rejected routes and "
                      "unresolved relations into plan. Replace stale beliefs. Retain decisive views in reference_ids.")
-    if event == WAYPOINT:
+    if model_event(event) == WAYPOINT:
         notes.append("The selected floor point is within 5 cm. Combine that local estimate with the "
                      "available scene evidence, without demanding exhaustive confirmation. If completion "
                      "is reasonably likely, finish and briefly state "

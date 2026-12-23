@@ -42,14 +42,14 @@ pub fn pixel(p: Pos) -> Pos {
 }
 pub fn target(p: Pos) -> Result<Pos, &'static str> {
     if !(0.0..640.).contains(&p[0]) || !(0.0..480.).contains(&p[1]) {
-        return Err("请选择画面内的地面");
+        return Err("Select a floor point inside the image");
     }
     let (q, z) = project(p, false);
     if z * project([305., 411.], false).1 <= 0.
         || !(30.0..=100.).contains(&q[1])
         || q[0].hypot(q[1]) > 120.
     {
-        return Err("请选择绿色区域内的地面，最远 100 cm");
+        return Err("Select ground inside the green zone, within 100 cm");
     }
     Ok(q)
 }

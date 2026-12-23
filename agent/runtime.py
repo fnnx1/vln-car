@@ -147,7 +147,7 @@ def scripted(ctx, images):
         action = dict(type="manual_move",direction="D",duration_ms=150)
     elif sum(e["event"]=="WAYPOINT_REACHED" for e in ctx["history"]) >= 2:
         action = dict(type="finish")
-    return encode(dict(action=action,observation="模拟通道",
+    return encode(dict(action=action,observation="Simulated route",
         context_advice=dict(omit_images=[i-1],omit_events=[i-1] if i<=4 else [],recall_images=[1] if i==4 else [])))
 
 def run(root, decide, weak=True, limit=10):
@@ -168,7 +168,7 @@ def run(root, decide, weak=True, limit=10):
         total = summarize(calls)
         (folder/"usage.json").write_text(encode(total) + "\n", encoding="utf8")
         if usage:
-            print("累计", encode(total))
+            print("Total", encode(total))
 
     sim = Simulation(weak)
     events, hidden, omitted = [], set(), set()

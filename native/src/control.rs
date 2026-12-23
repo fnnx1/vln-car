@@ -64,20 +64,20 @@ impl Planner {
         // Leave 1 cm for projection/flow error. Never creep past the
         // existing longitudinal stop line to chase a lateral residual.
         if d <= 4. || (y <= 3.5 && d <= 5.) {
-            return Stop("已进入车头前缘 5 cm 范围");
+            return Stop("Within 5 cm of the selected floor point");
         }
         if !d.is_finite() || y < 0. || d > 120. {
-            return Stop("超过局部导航范围");
+            return Stop("Exceeded local navigation range");
         }
         if !armed {
             return Idle;
         }
         if let Some(b) = self.brake {
             if now - b > 1.8 {
-                return Stop("未确认停稳");
+                return Stop("Stable stop was not confirmed");
             }
             if ts - b < 0.28 || self.still < 3 {
-                return Wait("等待停稳");
+                return Wait("Waiting for the robot to settle");
             }
             self.brake = None;
             self.speed = [0.; 2];
@@ -90,45 +90,45 @@ impl Planner {
             if x.abs() < ALIGN_CM {
                 *dir = 0.
             } else if x * *dir < 0. {
-                return Stop("转向越过目标，请重新选点");
+                return Stop("Turn passed the target; select a new point");
             }
         }
         let yaw = *dir != 0.;
         if !yaw && x.abs() > 12. {
-            return Stop("横向偏差过大，请重新选点");
+            return Stop("Lateral deviation is too large; select a new point");
         }
         if !yaw && y <= 3.5 {
             return if moving {
-                Brake("直行结束，等待停稳")
+                Brake("Straight segment ended; waiting for the robot to settle")
             } else {
-                Stop("横移待标定，请重新点选正前方")
+                Stop("Lateral motion is uncalibrated; select a point straight ahead")
             };
         }
         let (axis, sign) = if yaw { (0, *dir) } else { (1, 1.) };
         let speed = (self.speed[axis] * sign).max(0.);
         let lead = (speed * ((now - ts).max(0.) + 0.18)).min(if yaw { 10. } else { 5. });
         if yaw && moving && x * sign <= 1. + lead {
-            return Brake("转向制动，等待停稳");
+            return Brake("Braking from a turn; waiting for the robot to settle");
         }
         if let Some((old, i, s, start)) = self.prior {
             if !yaw && speed > 3. && y <= 3.5 + lead {
-                return Brake("直行提前制动");
+                return Brake("Braking early during straight motion");
             }
             let progress = if ts >= start { (old[i] - p[i]) * s } else { 0. };
             if progress < -0.6 {
-                return Stop("方向相反");
+                return Stop("Motion direction was opposite to the target");
             }
             if progress >= 0.35 {
                 self.prior = None
             } else if ts - start >= if steps <= 10 { 1.25 } else { 0.85 } {
-                return Stop("累计进度不足");
+                return Stop("Insufficient cumulative progress");
             }
         }
         if !(0.0..=0.35).contains(&(now - ts)) {
             return if moving {
-                Brake("跳过慢帧，等待新帧")
+                Brake("Skipping a slow frame; waiting for a new frame")
             } else {
-                Wait("等待新帧")
+                Wait("Waiting for a new frame")
             };
         }
         self.prior.get_or_insert((p, axis, sign, now));

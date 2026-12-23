@@ -148,12 +148,12 @@ const status=$('status')
 function stop(){
  startAgent=null
  epoch++;held=false;pending={op:'stop'};state={};stamp=0;dirty=true
- status.textContent='停车'
+ status.textContent='Stopped'
 }
 function view(n){
  mode=n;dirty=true
  buttons.forEach((b,i)=>b.classList.toggle('active',i===n))
- $('feed').textContent=n===2?'01　房间概览':'01　车载相机'
+ $('feed').textContent=n===2?'01 Room overview':'01 Robot camera'
 }
 function reset(){
  stop();car.position.set(0,0,R.start);car.rotation.y=0
@@ -163,7 +163,7 @@ buttons.forEach((b,i)=>b.onclick=()=>view(i))
 $('reset').onclick=reset;$('stop').onclick=stop
 function hold(){
  if(state.turn||state.valid>=8)held=true
- else status.textContent='请选点并等待跟踪，或选择转向'
+ else status.textContent='Select a floor point and wait for tracking, or choose a turn'
 }
 $('hold').onpointerdown=e=>{e.currentTarget.setPointerCapture(e.pointerId);hold()}
 $('hold').onlostpointercapture=stop
@@ -249,7 +249,7 @@ function frame(){
   screen.drawImage(renderer.domElement,0,h-renderer.domElement.height);ctx.drawImage(camera,0,0)
  }
  const {x,z}=car.position
- $('pose').textContent=x.toFixed(2)+' m / '+(R.start-z).toFixed(2)+' m / '+Math.round(-car.rotation.y*180/Math.PI)%360+'°'
+ $('pose').textContent=x.toFixed(2)+' m / '+(R.start-z).toFixed(2)+' m / '+Math.round(-car.rotation.y*180/Math.PI)%360+' deg'
  dirty=false
 }
 $('save').onclick=()=>{
@@ -264,7 +264,7 @@ run.onclick=()=>{
  stop()
  startAgent={startAgent:true,task:task.value.trim(),key:key.value.trim()}
  clips.length=0;$('replay')?.remove()
- run.disabled=true;run.textContent='准备中…'
+ run.disabled=true;run.textContent='Preparing...'
  run.blur()
 }
 async function step(){
@@ -277,18 +277,18 @@ async function step(){
   const result=await fetch('/step',{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({session,cmd,...launch,jpg:sensor.toDataURL('image/jpeg',.92).split(',')[1]}),
    signal:AbortSignal.timeout(800)})
-  if(!result.ok)throw Error(result.status===409?'另一个窗口正在使用':'模拟服务未连接')
+  if(!result.ok)throw Error(result.status===409?'Another window is using the simulator':'Simulation service is unavailable')
   const next=await result.json()
   if(version!==epoch)return
   state=next;stamp=performance.now()
   if(next.agent){
    $("pilot").hidden=false
    const {phase,lines,hold}=next.agent
-   auto=phase!=="等待开始"&&phase!=="已结束"
+   auto=phase!=="Waiting"&&phase!=="Finished"
    $('auth').hidden=!next.agent.needsKey
    if(!next.agent.needsKey)key.value=''
    task.disabled=run.disabled=auto
-   run.textContent=auto?phase:'开始导航'
+   run.textContent=auto?phase:'Start navigation'
    if(auto)held=hold
    recordCamera(phase)
    const log=$("journal"),text=lines.join("\n")
@@ -299,7 +299,7 @@ async function step(){
    status.textContent=next.error||next.msg
    errorUntil=next.error?stamp+1000:0
   }
-  $('feedback').textContent='内点 '+next.valid+' · 步数 '+next.steps+' · '+next.wheels.join(' ')
+  $('feedback').textContent='Inliers '+next.valid+' | Steps '+next.steps+' | Wheels '+next.wheels.join(' ')
  }catch(e){
   stop();status.textContent=e.message
  }finally{busy=false}
@@ -320,11 +320,11 @@ renderer.setAnimationLoop(now=>{
 const clips=[]
 let recorded=0
 function recordCamera(phase){
- if(phase==='等待开始')return
- if(phase==='已结束'){
+ if(phase==='Waiting')return
+ if(phase==='Finished'){
   if($('replay')||!clips.length)return
   const button=document.createElement('button')
-  button.id='replay';button.textContent='车载回放'
+  button.id='replay';button.textContent='Robot camera replay'
   $('journal').after(button)
   button.onclick=async()=>{
    button.disabled=true
