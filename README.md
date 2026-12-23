@@ -1,5 +1,26 @@
 # PYNQ-Z1 麦轮遥控
 
+## 桌面导航 Agent 模拟
+
+需要 Python 3 和 Pillow。在仓库根目录运行以下命令。
+
+```sh
+python3 -m agent.runtime                 # 离线脚本，默认弱纹理
+python3 -m agent.runtime --clear         # 离线正常通道
+python3 -m agent.runtime --cloud         # DeepSeek Flash，可加 --clear
+python3 -m unittest agent.test_runtime
+```
+
+[运行器](agent/runtime.py) 仅在 --cloud 时发送合成图与模拟上下文，使用 DEEPSEEK_API_KEY 或交互隐藏输入。最多 10 轮，每轮格式或权限错误可重试一次。runs/ 每次新建目录，按编号保存图片和追加式 history.jsonl，裁剪仅影响后续请求。ask_user 暂停并结束本次模拟。
+
+每次决策后，history.jsonl 记录原始 usage 和单次 metrics，usage.json 更新累计统计（包括重试）。elapsed_ms 为决策调用耗时，缓存命中率按累计命中与未命中 Token 计算。estimated_usd_range 按 [DeepSeek Flash 峰谷价](https://api-docs.deepseek.com/quick_start/pricing/) 估算美元区间。离线或缺失计数时对应指标为 null。
+
+云端请求按固定提示词、任务、逐条事件及对应图片、当前状态与权限排列。裁剪或召回早期记录会改变后续前缀。运行 `python3 -m agent.benchmark` 将发起 14 次付费请求，交替比较新旧排列。两组使用同一条七轮模拟轨迹，不执行模型返回的动作或裁剪建议。runs/ 下的 benchmark.jsonl 保存逐次结果，summary.json 中 valid 统计合法动作，matched 统计与脚本动作类型一致的次数。
+
+模拟任务为接近白标箱，箱宽达到画宽 40% 即可报告完成。模拟器按动作类型推进场景，不模拟真实运动学或检验点选精度。连续三次纹理不足后允许 WASD 微动，单次最多 300 ms，全程最多三次。模拟器假定一次微动即可恢复纹理。与实车控制完全隔离。
+
+电机调试前请参阅 [ZMotor370B 串口测速与闭环备忘](ZMotor370B.md)。
+
 Linux 开发机上使用 Rust stable。板端为 ARMv7 hard-float 静态 musl 程序，只依赖内核接口。点选服务使用 Python 和 OpenCV，运动控制由 Rust 执行。
 
 ```sh
