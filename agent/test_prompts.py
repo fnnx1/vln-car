@@ -1,0 +1,82 @@
+"""Offline tests for model inputs. No API key or simulator server required."""
+import base64
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+from PIL import Image
+
+from agent import room, runtime
+from agent.prompts import NO_PROGRESS, WAYPOINT, reminders
+
+
+class PromptTests(unittest.TestCase):
+    def setUp(self):
+        self.progress = room.Progress()
+        self.frame = Image.new("RGB", (64, 48))
+        self.i = 0
+
+    def notes(self, action, event=""):
+        self.i += 1
+        p = self.progress.update(self.i, self.frame, dict(type=action), event)
+        return " ".join(reminders(p, event, False))
+
+    def test_stall_and_recovery(self):
+        self.assertFalse(self.notes("move_to", NO_PROGRESS))
+        self.assertIn("stalled", self.notes("move_to", NO_PROGRESS))
+        self.assertIn("stalled", self.notes("rotate_right"))
+        self.assertIn("5 cm", self.notes("move_to", WAYPOINT))
+        self.assertFalse(self.notes("move_to", NO_PROGRESS))
+
+    def test_repeated_actions(self):
+        self.assertFalse(self.notes("rotate_left"))
+        self.assertFalse(self.notes("rotate_right"))
+        self.assertIn("loop", self.notes("rotate_left"))
+        self.assertFalse(self.notes("observe"))
+        self.assertIn("refreshes", self.notes("observe"))
+        self.assertFalse(self.notes("rotate_right"))
+
+    def test_revisit_before_turn_threshold(self):
+        self.frame.paste("white", (0, 0, 32, 48))
+        for _ in range(3):
+            self.notes("observe")
+        self.assertIn("loop", self.notes("rotate_right"))
+
+    def test_prompt_protocols(self):
+        self.assertTrue(room.PROMPT.isascii() and runtime.PROMPT.isascii())
+        self.assertNotIn("manual_move", room.PROMPT)
+        self.assertNotIn("point_pct", runtime.PROMPT)
+        ctx = dict(current_image_id=9, capabilities={"move_to": True})
+        reply = dict(action=dict(type="move_to", image_id=9, point_pct=[44.84, 70]))
+        runtime.validate(reply, ctx, percent=True)
+        with self.assertRaises(ValueError):
+            runtime.validate(reply, ctx)
+        reply["action"]["image_id"] = 8
+        with self.assertRaises(ValueError):
+            runtime.validate(reply, ctx, percent=True)
+
+    def test_pin_before_trim_and_keep_stable_prefix(self):
+        buffer = io.BytesIO()
+        self.frame.save(buffer, "JPEG")
+        jpg = base64.b64encode(buffer.getvalue())
+        with tempfile.TemporaryDirectory() as folder:
+            m = room.Mission.__new__(room.Mission)
+            m.folder, m.task = Path(folder), "找到椅子"
+            m.progress, m.route, m.previous = self.progress, None, None
+            m.events, m.images, m.references = [], [], []
+            m.log, m.request = Mock(), Mock()
+            for i in range(1, 10):
+                m.plan(jpg, "test")
+                parts = runtime.timeline(m.ctx, m.frames)
+                if i == 7:
+                    prefix = parts[:-1]
+                if i == 8:
+                    self.assertEqual(parts[:len(prefix)], prefix)
+                    self.assertIn("reference_ids", json.loads(parts[-1]["text"])["reminders"][0])
+                    m.references = [2]
+                else:
+                    self.assertNotIn("reminders", m.ctx)
+            self.assertEqual(m.ctx["image_ids"], [1, 2, 4, 5, 6, 7, 8, 9])

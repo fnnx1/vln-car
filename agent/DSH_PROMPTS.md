@@ -1,5 +1,7 @@
 # 从 DeepSeek Harness 借用的寝室导航提示词
 
+当前运行版本见 [prompts.py](prompts.py)。下文保留中文设计示例便于对照。英文系统提示词约束规划、核实到达和求助，按事件触发的英文提醒随本轮上下文发送。原生控制器返回的中文事件保留原文。
+
 来源为本机安装的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) `@deepseek-ai/dsh@0.3.0-rc.3` 随包 TypeScript 源码。下列路径相对其仓库根目录，行号按本机版本。英文为原文片段，中文为适配 [room.py](room.py) 的候选提示词。保留原有 JSON、选点和动作协议，每次只选一段做对照。
 
 ## 1. 先判断有没有取得进展，再决定是否重试

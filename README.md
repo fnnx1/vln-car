@@ -91,6 +91,8 @@ Rust 子进程在行驶期间保持串口打开，每 30 ms 每轮加速最多�
 
 ### DeepSeek Flash 寝室导航
 
+[英文提示词](agent/prompts.py) 分开定义寝室导航和合成测试的动作协议。用户任务和板端事件保留原文。寝室导航在最近两次选点均报告累计进度不足、连续转向至少三次、疑似重见旧视角、连续刷新至少两次、即将裁剪旧图或到达局部点时，按需将英文提醒写入请求末尾的 `reminders`。可在 history.jsonl 的 context 中核对触发情况。提醒只影响模型决策，不授予新动作或延长运动授权。运行 `python3 -m unittest agent.test_prompts` 离线验证。
+
 在根目录运行 `python3 -m sim.server --agent`，可预设 DEEPSEEK_API_KEY，否则首次在网页输入密钥（仅保留在服务进程内存中）。打开 http://127.0.0.1:8796/，编辑任务并点击「开始导航」。可用 VLN_SIM_PORT 更换端口。保持单窗口在前台，空格中止。任务不设调用轮次上限，持续调用会产生费用。每次请求最多携带 12 张图（首图和近期观测），完整历史保存在本地，结束后可从当前位置继续新任务，或先重置场景。车载回放只保留在当前页面，刷新会丢失。模拟相机图与事件历史会发给 DeepSeek，逐轮 PNG、history.jsonl 和 usage.json 保存在 runs/room-*。finish 是模型的判断，需独立核对终点。
 
 三维模拟中，VLM 每轮返回完整 plan（global_plan、current_state、remaining_plan）。最新计划随下一轮请求附在历史末尾，允许根据新图自主重规划，用户任务和原始事件保持不变。可用 rotate_left / rotate_right 分步原地观察，也可在可见通路上选点换视角。旋转幅度由 VLM 通过 duration_ms 指定（整数 300–1800 毫秒），按时间限制授权，实际角度未知，每次停车复看消耗一轮决策。

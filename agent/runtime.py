@@ -12,18 +12,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-PROMPT = """你控制模拟小车。每轮已停车，只返回一个 JSON 对象。
-图片按 image_ids 顺序，最后是当前图。坐标左上(0,0)右下(1000,1000)。
-只点当前画面通道内可见地面，x=250..750，y=600..950，不点箱体。
-每次仅选 capabilities 中一个动作，action 格式如下：
-{"type":"move_to","image_id":1,"point":[500,750]} 或
-{"type":"rotate","degrees":30} (仅±30) 或 {"type":"observe"} 或
-{"type":"manual_move","direction":"D","duration_ms":150} 或
-{"type":"ask_user","message":"问题"} 或 {"type":"finish"}。
-capabilities 缺少 manual_move 时绝对禁止微动，纹理不足时更换点位重试 move_to，连续失败3次后才会授权。获得授权立即微动，W前S后A左D右。模拟到达标准为箱体宽度达到画面宽度的40%，达到立即 finish。
-输出示例 {"observation":"描述","action":{"type":"observe"},
-"context_advice":{"omit_images":[],"omit_events":[],"recall_images":[]}}。
-裁剪只影响后续上下文。模型描述是推测，不可改写事实。"""
+from agent.prompts import SYNTHETIC as PROMPT
 
 def encode(obj):
     return json.dumps(obj, ensure_ascii=False, allow_nan=False)
@@ -73,12 +62,12 @@ def capabilities(event, streak, attempts):
 
 def validate(reply, ctx, *, percent=False):
     if not isinstance(reply, dict) or not isinstance(reply.get("action"), dict):
-        raise ValueError("缺少动作")
+        raise ValueError("Missing action")
     a = reply["action"]
     k = a.get("type")
     cap = ctx["capabilities"]
     if not isinstance(k, str) or k not in cap:
-        raise ValueError("未授权动作")
+        raise ValueError("Action unavailable")
     field = "point_pct" if percent else "point"
     fields = {"move_to":{"image_id",field}, "rotate":{"degrees"},
               "rotate_left":{"duration_ms"}, "rotate_right":{"duration_ms"},
@@ -102,7 +91,7 @@ def validate(reply, ctx, *, percent=False):
     elif valid and k == "ask_user":
         valid = isinstance(a["message"],str) and bool(a["message"].strip())
     if not valid:
-        raise ValueError("动作参数或图片编号错误")
+        raise ValueError("Invalid arguments or image ID")
     return a
 
 class Simulation:
@@ -207,7 +196,7 @@ def run(root, decide, weak=True, limit=10):
                 action = validate(reply,ctx)
                 break
             except (ValueError,TypeError) as err:
-                ctx["validation_error"] = f"{err}，本次只允许 {list(ctx['capabilities'])}，请重新选择"
+                ctx["validation_error"] = f"{err}. Choose only from {list(ctx['capabilities'])}."
                 log("rejected",reason=str(err))
         else:
             log("stop",reason="INVALID_RESPONSE")
