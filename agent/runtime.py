@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from agent.prompts import SYNTHETIC as PROMPT
+from agent.prompts import ROUTE_RECALL, SYNTHETIC as PROMPT
 
 THINKING = {"type": "enabled"}
 REASONING_EFFORT = "low"
@@ -51,7 +51,8 @@ def timeline(ctx, images):
 def cloud(key, ctx, images, layout=timeline, system=PROMPT, *,
           thinking=THINKING, reasoning_effort=REASONING_EFFORT,
           max_tokens=MAX_OUTPUT_TOKENS):
-    content = layout(ctx, images)
+    # Keep the reminder after any retry instructions and out of persistent history.
+    content = [*layout(ctx, images), {"type": "text", "text": ROUTE_RECALL}]
     body = dict(model="deepseek-flash", response_format={"type":"json_object"},
                 max_tokens=max_tokens,
                 messages=[dict(role="system", content=system), dict(role="user", content=content)])
@@ -62,7 +63,10 @@ def cloud(key, ctx, images, layout=timeline, system=PROMPT, *,
     req = urllib.request.Request("https://api.deepseek.com/chat/completions",
         encode(body).encode(), {"Authorization":"Bearer " + key, "Content-Type":"application/json"})
     with urllib.request.urlopen(req, timeout=40) as resp:
-        return json.load(resp)
+        result = json.load(resp)
+    for choice in result.get("choices", []):
+        choice.get("message", {}).pop("reasoning_content", None)
+    return result
 
 def capabilities(event, streak, attempts):
     caps = dict(observe=True, ask_user=True)

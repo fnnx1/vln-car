@@ -227,7 +227,7 @@ class PromptTests(unittest.TestCase):
                 return False
 
             def read(self):
-                return b'{"choices": []}'
+                return b'{"choices":[{"message":{"content":"{}","reasoning_content":"private"}}]}'
 
         ctx, calls = {}, []
 
@@ -236,13 +236,18 @@ class PromptTests(unittest.TestCase):
             return Response()
 
         with patch("agent.runtime.urllib.request.urlopen", capture):
-            runtime.cloud("test-key", ctx, [], layout=lambda *_: [])
+            result = runtime.cloud("test-key", ctx, [], layout=lambda *_: [])
             runtime.cloud("test-key", ctx, [], layout=lambda *_: [],
                           thinking=runtime.FOLLOWUP_THINKING, reasoning_effort=None,
                           max_tokens=runtime.FOLLOWUP_MAX_OUTPUT_TOKENS)
             runtime.cloud("test-key", ctx, [], layout=lambda *_: [],
                           thinking=runtime.RETRY_THINKING, reasoning_effort=None,
                           max_tokens=runtime.RETRY_MAX_OUTPUT_TOKENS)
+        self.assertEqual(result["choices"][0]["message"], {"content": "{}"})
+        for call in calls:
+            parts = call["messages"][-1]["content"]
+            self.assertEqual(parts[-1]["text"], runtime.ROUTE_RECALL)
+            self.assertEqual(sum(p.get("text") == runtime.ROUTE_RECALL for p in parts), 1)
         self.assertEqual(calls[0]["reasoning_effort"], "low")
         self.assertEqual(calls[0]["thinking"], {"type": "enabled"})
         self.assertEqual(calls[0]["max_tokens"], 4096)
