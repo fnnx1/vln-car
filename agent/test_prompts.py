@@ -57,6 +57,8 @@ class PromptTests(unittest.TestCase):
         self.assertIn("do not require exhaustive confirmation", room.PROMPT)
         self.assertIn("There is no reliable wheel-speed feedback", room.PROMPT)
         self.assertIn("90 degrees", room.PROMPT)
+        self.assertIn("about 1 m from the camera", room.PROMPT)
+        self.assertIn("outside the currently selectable calibrated ground band", room.PROMPT)
         self.assertIn("22 cm wide", room.PROMPT)
         self.assertIn("wheel slip", room.PROMPT)
         self.assertIn("Insufficient cumulative progress", room.PROMPT)
