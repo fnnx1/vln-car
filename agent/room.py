@@ -2,18 +2,22 @@
 import base64
 import io
 import json
+import math
 import tempfile
 import time
+import unicodedata
+from urllib.error import URLError
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageStat
 
-from agent.prompts import ROOM as PROMPT, NO_PROGRESS, model_event, reminders
-from agent.runtime import (FOLLOWUP_MAX_OUTPUT_TOKENS, FOLLOWUP_THINKING,
+from agent.prompts import ROOM as PROMPT, REVIEW, NO_PROGRESS, WAYPOINT, model_event, reminders
+from agent.runtime import (THINKING, FOLLOWUP_MAX_OUTPUT_TOKENS, FOLLOWUP_THINKING,
                            RETRY_MAX_OUTPUT_TOKENS, RETRY_THINKING, cloud, encode,
                            summarize, validate)
 
+MAX_RETRIES = 3
 TURN_MS = {"min_ms": 300, "max_ms": 1800}
 TASK_MODEL_FIELDS = ("goal", "reference_frame", "target_and_order",
                      "success_evidence", "constraints_and_unknowns")
@@ -23,16 +27,59 @@ def pixels(point_pct, size):
     return [round(v * n / 100, 3) for v, n in zip(point_pct, size, strict=True)]
 
 
+# Only normalize free text. Protocol keys, action names and numbers stay exact.
+_TEXT_SYMBOLS = str.maketrans({
+    **{chr(n): "-" for n in range(0x2010, 0x2016)},
+    "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+    "\u2192": "->", "\u2190": "<-", "\u2194": "<->", "\u2212": "-",
+    "\u00b0": " deg", "\u00d7": "x", "\u2248": "~", "\u2264": "<=",
+    "\u2265": ">=", "\u00b1": "+/-", "\u00b7": ".", "\u2022": "-",
+    "\u3002": ".", "\u3001": ",",
+})
+
+
+SUMMARY_FIELDS = ("evidence", "alternative", "uncertainty", "next_check")
+
+
+def check_summary(value):
+    if (not isinstance(value, dict) or set(value) != set(SUMMARY_FIELDS)
+            or not all(isinstance(v, str) and v.strip() and v.isascii() for v in value.values())):
+        raise ValueError("Expected decision_summary with English ASCII strings: " + ", ".join(SUMMARY_FIELDS))
+
+
+def normalize_reply_text(reply):
+    for obj, fields in (
+        (reply, ("observation", "task_model_update_reason")),
+        (reply.get("plan"), ("global_plan", "current_state", "remaining_plan")),
+        (reply.get("task_model"), TASK_MODEL_FIELDS),
+        (reply.get("task_model_update"), TASK_MODEL_FIELDS),
+        (reply.get("action"), ("message",)),
+        (reply.get("decision_summary"), SUMMARY_FIELDS),
+    ):
+        if isinstance(obj, dict):
+            for field in fields:
+                value = obj.get(field)
+                if isinstance(value, str) and not value.isascii():
+                    obj[field] = unicodedata.normalize("NFKC", value).translate(_TEXT_SYMBOLS)
+
+
 def validate_model_reply(reply, ctx, task_model=None):
     """Validate action, plan, and initial or explicitly revised task interpretation."""
     if not isinstance(reply, dict):
         raise ValueError("response must be a JSON object")
-    allowed = {"observation", "plan", "action", "reference_ids",
+    allowed = {"decision_summary", "observation", "plan", "action", "reference_ids",
                "task_model", "task_model_update", "task_model_update_reason"}
     if set(reply) - allowed:
         raise ValueError("response contains unknown fields")
+    normalize_reply_text(reply)
     observation = reply.get("observation")
-    if not isinstance(observation, str) or not observation.strip() or not observation.isascii():
+    if "observation" not in reply:
+        raise ValueError("Missing observation: describe visible evidence")
+    if not isinstance(observation, str):
+        raise ValueError("observation must be a string")
+    if not observation.strip():
+        raise ValueError("observation is empty")
+    if not observation.isascii():
         raise ValueError("observation must be nonempty English ASCII text")
     references = reply.get("reference_ids")
     if references is not None and (
@@ -74,7 +121,40 @@ def validate_model_reply(reply, ctx, task_model=None):
             task_model = dict(task_model, **update)
         else:
             raise ValueError("task_model_update requires changed fields and a nonempty reason")
+    if ctx.get("summary_required") or "decision_summary" in reply:
+        check_summary(reply.get("decision_summary"))
     return action, route, task_model
+
+
+def summarize_move(action, motion, event, result_id):
+    selected = (motion or {}).get("selected_point") or {}
+    flow = (motion or {}).get("ground_flow") or {}
+    status = ("REACHED" if event == WAYPOINT else
+              "STALLED" if event.startswith(NO_PROGRESS) else "UNCONFIRMED")
+    measured = selected.get("pixel_xy")
+    result = dict(source_image_id=action["image_id"], result_image_id=result_id,
+                  status=status, event=event, requested_pct=action["point_pct"],
+                  reported_pixel=measured, target_cm_xy=selected.get("ground_cm_xy"),
+                  estimated_net_cm=None, latest_fit_valid=flow.get("latest_valid"))
+    x, y = flow.get("right_cm"), flow.get("forward_cm")
+    if x is not None and y is not None:
+        result.update(estimated_net_cm=round(math.hypot(x, y), 2),
+                      estimated_right_cm=round(x, 2), estimated_forward_cm=round(y, 2))
+    return result
+
+
+def mark_selection(path, summary):
+    with Image.open(path) as original:
+        image = original.convert("RGB")
+    point = summary["reported_pixel"] or pixels(summary["requested_pct"], image.size)
+    x, y = map(round, point)
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((x-6, y-6, x+6, y+6), fill="red", outline="white", width=2)
+    draw.text((4, 3), f"#{summary['source_image_id']} -> #{summary['result_image_id']} "
+              + summary["status"], fill="white", stroke_width=2, stroke_fill="black")
+    marked = path.with_suffix(".marked.png")
+    image.save(marked)
+    return marked
 
 
 class Progress:
@@ -119,6 +199,19 @@ class Progress:
                     possible_view_revisit=[match, i] if match else [])
 
 
+def review_trigger(progress, image_id, last_review):
+    # Leave two ordinary decisions between automatic reviews.
+    if image_id - last_review < 3:
+        return None
+    if progress["stalled_moves"] >= 2:
+        return "Repeated stalled approaches"
+    if progress["possible_view_revisit"]:
+        return "Possible return to an earlier view"
+    if progress["consecutive_rotations"] >= 3:
+        return "Repeated turns without a new waypoint"
+    return None
+
+
 class Mission:
     def __init__(self, key):
         self.key = key
@@ -127,6 +220,8 @@ class Mission:
         self.pool = ThreadPoolExecutor(1)
         self.phase = "Waiting"
         self.lines, self.events, self.images, self.calls = [], [], [], []
+        self.last_review = 0
+        self.dialogue = []
         self.progress = Progress()
         self.previous = None
         self.route = None
@@ -174,45 +269,107 @@ class Mission:
             image_id=i, board_frame_seq=(state or {}).get("seq"),
             received_at_monotonic_s=round(received, 3), dt_since_previous_s=interval,
             event=model_event(event), previous_action=self.previous, motion_feedback=motion))
-        # Batch recent frames to keep the request prefix stable between trims.
-        if len(self.images) > 8:
-            del self.images[:3]
-        ids = {1, *self.references, *(int(frame.stem) for frame in self.images)}
-        if revisit and len(ids) < 12:
-            ids.add(revisit[0])
-        ids = sorted(ids)
-        self.frames = [self.folder/f"{j:04}.png" for j in ids]
+        if i > 1 and (self.previous or {}).get("type") == "move_to":
+            summary = summarize_move(self.previous, motion, model_event(event), i)
+            self.events[-1]["motion_summary"] = summary
+            source = summary["source_image_id"] - 1
+            self.images[source] = mark_selection(self.images[source], summary)
+            self.log(f"Move #{source+1} -> #{i}: {summary['status']} | "
+                     f"estimated net cm: {summary['estimated_net_cm']}")
+        failures = [e["motion_summary"] for e in self.events
+                    if "motion_summary" in e and e["motion_summary"]["status"] != "REACHED"]
+        ids = list(range(1, i + 1))
+        self.timeout_retried = False
+        self.frames = self.images.copy()
         self.retry = False
         self.ctx = dict(task=self.task, task_model=self.task_model, plan=self.route,
-                        event=model_event(event), progress=progress,
+                        event=model_event(event), progress=progress, failure_memory=failures,
                         reference_ids=self.references,
-                        history=[self.events[j-1] for j in ids], current_image_id=i,
+                        history=self.events.copy(), current_image_id=i,
                         frame_timing_s={"received_at_monotonic_s": round(received, 3),
                                         "dt_since_previous_s": interval},
                         motion_state="STOPPED",
                         image_ids=ids, capabilities=dict(move_to=True, finish=True,
                                                                       rotate_left=TURN_MS, rotate_right=TURN_MS,
                                                                       observe=True, ask_user=True))
-        # Tell the model while the outgoing frames are still available for pinning.
-        notes = reminders(progress, event, trimming=len(self.images) == 8)
+        if self.task_model is not None:
+            reason = review_trigger(progress, i, self.last_review)
+            if reason:
+                self.last_review = i
+                self.ctx["route_review"] = reason
+                self.log("Thinking enabled automatically: " + reason)
+            else:
+                self.ctx["capabilities"]["request_analysis"] = True
+        notes = reminders(progress, event)
         if notes:
             self.ctx["reminders"] = notes
         self.log(f"#{i:02}  Stopped for observation: {model_event(event)}", context=self.ctx)
         self.request()
 
+    def turn_parts(self):
+        ctx = self.ctx
+        if "analysis_question" in ctx:
+            # Same view as the provisional decision. Only permissions and question change.
+            return [{k: ctx[k] for k in ("current_image_id", "analysis_question",
+                    "capabilities", "validation_errors", "correction", "independent_review", "summary_required") if k in ctx}]
+        i = ctx["current_image_id"]
+        parts = [{"task": self.task}] if i == 1 else []
+        event = ctx["history"][-1]
+        if "motion_summary" in event:
+            source = event["motion_summary"]["source_image_id"]
+            parts.extend([{"marked_copy_of_image_id": source}, self.frames[source-1]])
+        parts.extend([event, self.folder/f"{i:04}.png",
+                      {k: v for k, v in ctx.items() if k not in ("task", "history", "image_ids")}])
+        return parts
+
     def request(self):
         self.phase = "Deciding"
         self.started = time.monotonic()
+        reviewing = "analysis_question" in self.ctx or "route_review" in self.ctx
+        self.independent = reviewing and "independent_review" not in self.ctx
+        if self.independent:
+            # Reopen originals. self.frames contains marked copies after move_to.
+            parts = [{"task": self.task}]
+            for event in self.ctx["history"]:
+                parts.extend([event, self.folder/f"{event['image_id']:04}.png"])
+            self.pending_parts = parts
+            self.log("Independent review: original frames and motion only")
+            payload = {"_independent": True, "_dialogue": [(parts, None)]}
+            self.future = self.pool.submit(cloud, self.key, payload, [], system=REVIEW,
+                                           thinking=FOLLOWUP_THINKING, reasoning_effort=None,
+                                           max_tokens=FOLLOWUP_MAX_OUTPUT_TOKENS)
+            return
+        self.ctx["summary_required"] = reviewing or self.task_model is None
         if self.retry:
             options = dict(thinking=RETRY_THINKING, reasoning_effort=None,
                            max_tokens=RETRY_MAX_OUTPUT_TOKENS)
+        elif "analysis_question" in self.ctx or "route_review" in self.ctx:
+            options = dict(thinking=THINKING, reasoning_effort=None)
         elif self.task_model is None:
             options = {}  # Initial task understanding uses the larger low-effort budget.
         else:
             options = dict(thinking=FOLLOWUP_THINKING, reasoning_effort=None,
                            max_tokens=FOLLOWUP_MAX_OUTPUT_TOKENS)
-        self.future = self.pool.submit(cloud, self.key, self.ctx, self.frames.copy(),
+        self.pending_parts = self.turn_parts()
+        payload = dict(self.ctx, _dialogue=[*self.dialogue, (self.pending_parts, None)])
+        self.future = self.pool.submit(cloud, self.key, payload, self.frames.copy(),
                                        system=PROMPT, **options)
+
+    def retry_response(self, error, call):
+        errors = [*self.ctx.get("validation_errors", []), error]
+        self.log(f"Response validation failed: {error}", validation_errors=errors, **call)
+        if len(errors) > MAX_RETRIES:
+            return self.end("Stopped: response retry limit reached. No action executed.")
+        self.retry = True
+        self.ctx = dict(self.ctx, validation_errors=errors, correction=(
+            "The robot remains stopped. Fix all listed errors together. Return one complete "
+            "JSON object with observation (nonempty ASCII English), plan (global_plan, "
+            "current_state, remaining_plan as strings) and one authorized action object. "
+            + ("Include task_model with these nonempty string fields: "
+               + ", ".join(TASK_MODEL_FIELDS) if self.task_model is None
+               else "Preserve the existing task_model without re-emitting it.")))
+        self.log(f"Staying stopped. Retrying response {len(errors)}/{MAX_RETRIES}")
+        self.request()
 
     def tick(self, data, state):
         now = time.monotonic()
@@ -229,39 +386,62 @@ class Mission:
               or now-self.last > 1 or data.get("cmd")):
             self.end("Aborted: manual input or camera interruption")
         elif self.phase == "Deciding" and self.future.done():
-            result = self.future.result()
+            try:
+                result = self.future.result()
+            except OSError as exc:
+                timed_out = isinstance(exc.reason if isinstance(exc, URLError) else exc, TimeoutError)
+                if not self.independent and not timed_out:
+                    raise
+                if self.independent:
+                    self.log("Independent review unavailable: " + type(exc).__name__)
+                result = {"choices": [{"message": {}, "finish_reason":
+                                       "timeout" if timed_out else "unavailable"}]}
             choice = result["choices"][0]
-            call = dict(usage=result.get("usage"), images=len(self.frames),
+            call = dict(usage=result.get("usage"), review=self.ctx.get("route_review") or self.ctx.get("analysis_question"), images=sum(isinstance(p, Path) for parts, _ in self.dialogue
+                                    for p in parts) + sum(isinstance(p, Path) for p in self.pending_parts),
                         elapsed_ms=round((now-self.started)*1000),
                         finish_reason=choice.get("finish_reason"))
+            if self.independent:
+                call.update(images=len(self.ctx["history"]), review="Independent assessment")
             self.calls.append(call)
             (self.folder/"usage.json").write_text(encode(summarize(self.calls)))
-            try:
-                reply = json.loads(choice["message"]["content"])
-            except json.JSONDecodeError:
-                content = choice["message"].get("content") or ""
-                self.log("Could not parse the JSON response", content_length=len(content), **call)
-                if self.retry:
-                    raise
+            if not self.independent and call["finish_reason"] == "timeout":
+                self.log("Model request timed out while stopped", **call)
+                if self.timeout_retried:
+                    return self.end("Stopped: model timed out again. No action executed.")
+                self.timeout_retried = True
                 self.retry = True
-                self.ctx["validation_error"] = (
-                    "The previous response was truncated or was not valid JSON. "
-                    "Return only a compact complete JSON object, with no markdown or explanation.")
-                self.log("Staying stopped; retrying once with reasoning disabled")
+                self.log("Staying stopped. Retrying once without thinking on the same view.")
+                return self.request()
+            if self.independent:
+                try:
+                    assessment = json.loads(choice["message"].get("content") or "")
+                    normalize_reply_text({"decision_summary": assessment})
+                    check_summary(assessment)
+                except (ValueError, TypeError):
+                    assessment = None
+                self.ctx = dict(self.ctx, independent_review=assessment)
+                self.log("Independent review: " + (encode(assessment) if assessment else
+                         "invalid report discarded"), independent_review=assessment, **call)
                 return self.request()
             try:
+                reply = json.loads(choice["message"].get("content") or "")
                 a, route, task_model = validate_model_reply(reply, self.ctx, self.task_model)
+            except json.JSONDecodeError as exc:
+                return self.retry_response(f"Invalid JSON at character {exc.pos}: {exc.msg}", call)
             except (ValueError, TypeError, KeyError) as exc:
-                self.log(f"Response validation failed: {exc}", **call)
-                if self.retry:
-                    raise
-                self.retry = True
-                self.ctx["validation_error"] = (
-                    f"Your previous JSON response was rejected: {exc}. The robot is stopped. "
-                    "Return a corrected complete JSON object. action must be authorized and "
-                    "plan must be an object with exactly three nonempty string fields: "
-                    "global_plan, current_state, remaining_plan. Do not use an array.")
-                self.log("Staying stopped; retrying once with corrected JSON")
+                return self.retry_response(str(exc), call)
+            self.dialogue.append((self.pending_parts, reply))
+            if a["type"] == "request_analysis":
+                # Keep the fast pass provisional. Only the final decision commits memory.
+                self.last_review = self.ctx["current_image_id"]
+                caps = self.ctx["capabilities"].copy()
+                del caps["request_analysis"]
+                self.retry = False
+                self.ctx = dict(self.ctx, capabilities=caps, analysis_question=reply["observation"])
+                self.ctx.pop("validation_errors", None)
+                self.ctx.pop("correction", None)
+                self.log("Thinking enabled: " + reply["observation"], reply=reply, **call)
                 return self.request()
             if self.task_model is None:
                 self.log("Task understanding: " + encode(task_model))
@@ -270,9 +450,11 @@ class Mission:
                          update=reply.get("task_model_update"))
             self.task_model = task_model
             self.retry = False
-            self.ctx.pop("validation_error", None)
+            self.ctx = {k: v for k, v in self.ctx.items() if k not in ("validation_errors", "correction")}
             self.log(f"{reply['observation']} | {call['elapsed_ms']} ms | {summarize([call])['total_tokens']} tokens",
                      reply=reply, **call)
+            if "decision_summary" in reply:
+                self.log("Decision summary: " + encode(reply["decision_summary"]))
             if not self.route or route["global_plan"] != self.route["global_plan"]:
                 self.log("Route: " + route["global_plan"])
             refs = reply.get("reference_ids")

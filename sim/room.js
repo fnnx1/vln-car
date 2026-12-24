@@ -1,5 +1,5 @@
 import * as T from './node_modules/three/build/three.module.js'
-import {room as R,clear,obstacles} from './world.js'
+import {room as R,advance,chairLegs,obstacles} from './world.js?v=3'
 const $=id=>document.getElementById(id)
 const scene=new T.Scene(), overview=new T.PerspectiveCamera(38,1,.03,50)
 const eye=new T.PerspectiveCamera(2*Math.atan(240/R.focal)*180/Math.PI,4/3,.012,20)
@@ -93,8 +93,8 @@ for(const s of [-1,1])for(const z of R.rows){
  box(x-s*.17,.81,z-.22,.15,.02,.44,dark)
  for(let i=0;i<5;i++)box(x,.94,z-.91+i*.05,.21,.27+.08*(i%2),.046,[teal,white,0xbc6245][i%3])
  const q=s*(s>0&&z<0?.53:.74)
- obstacles.push([q,z,.42,.46])
- for(let a of [-1,1])for(let b of [-1,1])box(q+a*.17,.22,z+b*.18,.034,.44,.034,steel)
+ // Seat underside is 42.5 cm high, above the entire robot.
+ for(const [lx,lz,w,d] of chairLegs(q,z))solid(lx,lz,w,.44,d,steel)
  box(q,.46,z,.42,.07,.46,s>0?0xca7042:teal)
  box(q-s*.19,.7,z,.05,.45,.46,dark)
 }
@@ -138,7 +138,7 @@ for(let s of [-1,1])for(let b of [-1,1]){
 }
 const lens=wheel(0,R.cameraHeight,-.134,.018,.014,0x448db1);lens.rotation.set(Math.PI/2,0,0)
 eye.setViewOffset(640,480,320-R.principalX,0,640,480)
-eye.position.set(0,R.cameraHeight,-.143);eye.rotation.x=-R.pitch;car.add(eye)
+eye.position.set(0,R.cameraHeight,-R.carLength/2-R.cameraAheadOfNose);eye.rotation.x=-R.pitch;car.add(eye)
 let mode=0, angle, tilt, distance, drag, dirty=true
 let state={},held=false,pending=null,epoch=0,stamp=0,frameTime=0
 car.traverse(m=>{m.castShadow=false})
@@ -205,10 +205,7 @@ function move(dt,now){
  const [a,b,c,d]=state.wheels
  const forward=(a-b+c-d)/4, yaw=(a+b+c+d)/4
  if(!forward&&!yaw)return
- car.rotation.y-=yaw*.023*dt
- const p=car.position,ds=forward*.004*dt
- const x=p.x-Math.sin(car.rotation.y)*ds,z=p.z-Math.cos(car.rotation.y)*ds
- if(clear(x,z))p.set(x,0,z)
+ car.rotation.y=advance(car.position,car.rotation.y,forward*.004*dt,-yaw*.023*dt)
  dirty=true
 }
 function render(cam,w,h){

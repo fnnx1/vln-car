@@ -56,20 +56,25 @@ fn handle(mut s: TcpStream, shared: Shared, key: &str) -> io::Result<()> {
             let st = shared.lock().unwrap();
             json!({"id":st.id,"tick":st.history.back().map(|f|f.seq)})
         }
-        ("GET", "/frame") => {
+        ("GET", "/frame" | "/agent-state") => {
             let st = shared.lock().unwrap();
             let Some(f) = st.history.back().cloned() else {
                 drop(st);
                 return reply(s, 503, "text/plain", b"Waiting");
             };
             let mut data = json!({"turn":st.turn.map(char::from),"views":st.shots.len(),"fixed":true,"seq":f.seq,"age":((now()-f.ts)*1000.).round(),"live":true,"ready":true,"msg":st.msg,"id":st.id,"guide":vision::guide(),"poly":[[110,475],[510,475],[470,345],[140,345]],"xy":st.goal,"dot":st.goal.map(vision::pixel),"mode":if st.wide{"expanded"}else{"local"},"valid":st.valid,"steps":st.steps});
+            data["active"] = json!(st.motor.is_some() || st.lease > 0.);
+            data["cancel_epoch"] = json!(st.cancel_epoch);
             data["ground_flow"] = st
                 .flow
                 .as_ref()
                 .map(flow::Flow::summary)
                 .unwrap_or(Value::Null);
             drop(st);
-            data["jpg"] = Value::String(STANDARD.encode(&f.jpg));
+            if path == "/frame" {
+                data["calibration"] = agent_calibration().clone();
+                data["jpg"] = Value::String(STANDARD.encode(&f.jpg));
+            }
             data
         }
         ("POST", "/") => {
@@ -137,4 +142,26 @@ pub fn serve(shared: Shared) {
             });
         }
     });
+}
+
+// The agent and tracker must use the same loaded ground transform.
+fn agent_calibration() -> &'static Value {
+    static CAL: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    CAL.get_or_init(|| {
+        let rows: Vec<_> = (1..100)
+            .filter(|&y| {
+                [160., 320., 480.]
+                    .iter()
+                    .all(|&x| vision::target([x, y as f64 * 4.8]).is_ok())
+            })
+            .collect();
+        let samples = [30., 40., 50., 60., 70., 80., 90., 100.].map(|d| {
+            let points = [-11., 0., 11.].map(|x| {
+                let [u, v] = vision::pixel([x, d]);
+                [(u / 0.64).round() / 10., (v / 0.48).round() / 10.]
+            });
+            json!([d, points])
+        });
+        json!({"band":[rows.first(),rows.last()],"samples":samples})
+    })
 }

@@ -106,7 +106,8 @@ if __name__ == "__main__":
     agent = "--agent" in sys.argv
     port = 8787
     if agent:
-        from agent.room import Mission
+        from agent.bridge import Mission
+        subprocess.run(["cargo", "build", "--release", "--locked"], cwd=ROOT / "agent", check=True)
         (ROOT/"runs").mkdir(exist_ok=True)
         key = os.environ.pop("DEEPSEEK_API_KEY", "").strip()
         port = int(os.environ.get("VLN_SIM_PORT", 8796))

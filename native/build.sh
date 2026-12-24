@@ -23,4 +23,6 @@ export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc
 cargo build --manifest-path native/Cargo.toml --locked --release --target armv7-unknown-linux-gnueabihf
 cp native/target/armv7-unknown-linux-gnueabihf/release/floor "$out/"
 cargo board
+cargo board --manifest-path agent/Cargo.toml
+cp agent/target/armv7-unknown-linux-musleabihf/release/vln-agent "$out/vln-agent"
 cp target/armv7-unknown-linux-musleabihf/release/vln-car "$out/motor"

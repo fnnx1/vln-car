@@ -10,6 +10,11 @@
 - 目标是板端约 10 Hz 的运动状态更新。报告采集到状态输出的延迟、持续帧率和丢帧情况，注明分辨率、格式、运行平台和是否包含解码、缩放、DMA。单算子耗时不能代表全链路性能。
 - 板端优先 Rust stable，目标为 armv7-unknown-linux-musleabihf。仅有 C++ 接口的库优先用窄 C ABI 封装，明确缓冲区所有权与错误返回。保留现有 Python/OpenCV 服务和离线工具。注意内存占用、队列上限和整帧复制。
 
+## Rust 导航 Agent
+
+- [agent/src](agent/src/) 为板端和模拟器共用导航实现。Python 桥仅转发模拟数据，agent/room.py 作为离线对照。同步验证 `cargo test --locked --manifest-path agent/Cargo.toml` 和 `cargo board --manifest-path agent/Cargo.toml`。云端调用不在跟踪或电机线程执行。
+- 原生 floor 的 /frame 给出当前标定的百分比采样与可选纵向区间，/agent-state 省略 JPEG。Agent 命令绑定控制器 id 和 cancel_epoch，人工 stop 即使在静止时也撤销待执行决策。--preview 只请求一次观测决策，--live 涉及实车运动。两者都会上传图像。协议已在本地伪串口验证，板端实测待做。
+
 ## 硬件知识库
 
 ### 板卡和通信
@@ -43,5 +48,7 @@
 首次提交为 `first commit`。后续使用 redjue.git-commit-plugin 默认 Angular 模板 `<icon> <type>(<scope>): <subject>`。图标与插件类型对应，英文摘要用小写动词原形开头，末尾不加句号。例如 `🐳 chore(repo): clean up obsolete benchmarks`。
 
 ## 三维仿真约束
+
+模拟器 640×480 水平视场 90°，sim/camera.json 为渲染和桌面 --room 地面标定的共同参数源。相机高 16.6 cm、俯角 0.0865 rad，中心地面投影距车头约 1.93 m，超出选点范围。实车仍用 point/tile-50cm.json，实际水平视场待测，不能套用模拟标定。
 
 [寝室模拟器](sim/) 的导航只允许采用实际上板的等效算法。控制器只接收相机图像和板端允许的操作，复用原生 floor 及电机保护进程。世界坐标、目标真值、障碍物几何只供渲染、物理模拟和评估，不得用于规划、纠偏或判定到达。禁止直接平移到目标、未标定横移或跟踪丢失后用真值接管。模拟器只用伪串口，保持板端授权和超时规则。

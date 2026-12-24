@@ -40,6 +40,7 @@ struct State {
     goal: Option<Pos>,
     turn: Option<u8>,
     id: u64,
+    cancel_epoch: u64,
     valid: i32,
     wide: bool,
     misses: u32,
@@ -86,6 +87,14 @@ impl State {
     }
     fn command(&mut self, d: &Value) -> Result<(), &'static str> {
         let op = d["op"].as_str().ok_or("Invalid request")?;
+        // An operator stop invalidates even a pending cloud decision.
+        if let Some(epoch) = d.get("agent_epoch") {
+            if epoch.as_u64() != Some(self.cancel_epoch) || d["id"].as_u64() != Some(self.id) {
+                return Err("Stale agent command");
+            }
+        } else if op == "stop" {
+            self.cancel_epoch += 1;
+        }
         if op == "stop" {
             if self.goal.is_some() || self.turn.is_some() {
                 self.stop("Cancelled")
@@ -393,7 +402,7 @@ fn source() -> (String, i32, impl FnMut() -> Frame) {
 fn main() {
     #[cfg(not(target_arch = "arm"))]
     if std::env::args().nth(1).as_deref() == Some("--room") {
-        vision::init();
+        vision::init_room();
         return sim::run();
     }
     vision::init();
@@ -427,6 +436,18 @@ mod tests {
             gray: vec![],
             jpg: vec![],
         })
+    }
+    #[test]
+    fn operator_cancel_revokes_pending_agent_turn() {
+        let mut s = State::default();
+        s.history.push_back(frame(1, 0.01));
+        let mut turn = json!({"op":"turn","id":0,"agent_epoch":0,"dir":"l"});
+        s.command(&json!({"op":"stop"})).unwrap();
+        assert!(s.command(&turn).is_err());
+        turn["agent_epoch"] = json!(1);
+        s.command(&turn).unwrap();
+        assert!(s.command(&turn).is_err());
+        assert!(s.motor.is_none());
     }
     #[test]
     fn loss_retry_and_reacquisition() {

@@ -18,9 +18,9 @@ THINKING = {"type": "enabled"}
 REASONING_EFFORT = "low"
 MAX_OUTPUT_TOKENS = 4096
 FOLLOWUP_THINKING = {"type": "disabled"}
-FOLLOWUP_MAX_OUTPUT_TOKENS = 1024
+FOLLOWUP_MAX_OUTPUT_TOKENS = 2048
 RETRY_THINKING = {"type": "disabled"}
-RETRY_MAX_OUTPUT_TOKENS = 640
+RETRY_MAX_OUTPUT_TOKENS = 2048
 
 def encode(obj):
     return json.dumps(obj, ensure_ascii=False, allow_nan=False)
@@ -48,21 +48,37 @@ def timeline(ctx, images):
     return parts
 
 
+def dialogue_messages(system, dialogue, *, remind=True):
+    """Expand immutable image paths in the worker, keeping base64 out of mission memory."""
+    messages = [dict(role="system", content=system)]
+    for parts, reply in dialogue:
+        content = [image_part(p) if isinstance(p, Path) else text_part(p) for p in parts]
+        if remind:
+            content.append({"type": "text", "text": ROUTE_RECALL})
+        messages.append(dict(role="user", content=content))
+        if reply is not None:
+            messages.append(dict(role="assistant", content=encode(reply)))
+    return messages
+
+
 def cloud(key, ctx, images, layout=timeline, system=PROMPT, *,
           thinking=THINKING, reasoning_effort=REASONING_EFFORT,
           max_tokens=MAX_OUTPUT_TOKENS):
-    # Keep the reminder after any retry instructions and out of persistent history.
-    content = [*layout(ctx, images), {"type": "text", "text": ROUTE_RECALL}]
+    if "_dialogue" in ctx:
+        messages = dialogue_messages(system, ctx["_dialogue"], remind=not ctx.get("_independent"))
+    else:
+        content = [*layout(ctx, images), {"type": "text", "text": ROUTE_RECALL}]
+        messages = [dict(role="system", content=system), dict(role="user", content=content)]
     body = dict(model="deepseek-flash", response_format={"type":"json_object"},
-                max_tokens=max_tokens,
-                messages=[dict(role="system", content=system), dict(role="user", content=content)])
+                max_tokens=max_tokens, messages=messages)
     if thinking is not None:
         body["thinking"] = thinking
     if reasoning_effort is not None:
         body["reasoning_effort"] = reasoning_effort
     req = urllib.request.Request("https://api.deepseek.com/chat/completions",
         encode(body).encode(), {"Authorization":"Bearer " + key, "Content-Type":"application/json"})
-    with urllib.request.urlopen(req, timeout=40) as resp:
+    timeout = 90 if thinking == THINKING else 40
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         result = json.load(resp)
     for choice in result.get("choices", []):
         choice.get("message", {}).pop("reasoning_content", None)
@@ -95,9 +111,10 @@ def validate(reply, ctx, *, percent=False):
         p = a[field]
         types = (int, float) if percent else (int,)
         scale = 1 if percent else 10
+        ymin, ymax = (56, 81) if percent else (600, 950)
         valid = (type(a["image_id"]) is int and a["image_id"] == ctx["current_image_id"]
                  and isinstance(p,list) and len(p)==2 and all(type(v) in types for v in p)
-                 and 25*scale<=p[0]<=75*scale and 60*scale<=p[1]<=95*scale)
+                 and 25*scale<=p[0]<=75*scale and ymin<=p[1]<=ymax)
     elif valid and k == "manual_move":
         valid = (a["direction"] in cap[k]["directions"] and type(a["duration_ms"]) is int
                  and 0<a["duration_ms"]<=cap[k]["max_duration_ms"])

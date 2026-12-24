@@ -13,6 +13,35 @@ extern "C" {
     ) -> i32;
     fn upright(jpg: *const u8, n: i32, dst: *mut u8, cap: i32) -> i32;
 }
+// Project a virtual calibration tile using only fixed camera intrinsics and mount.
+#[cfg(not(target_arch = "arm"))]
+pub fn init_room() {
+    let c: Value = serde_json::from_str(include_str!("../../sim/camera.json")).unwrap();
+    let f = |k: &str| c[k].as_f64().unwrap();
+    let (s, cos) = f("pitch").sin_cos();
+    let h = f("cameraHeight");
+    let sample = |x: f64, y: f64| {
+        let d = y - f("cameraAheadOfNose");
+        let scale = f("focal") / (d * cos + h * s);
+        [
+            (f("principalX") + x * scale) as f32,
+            (240. + (h * cos - d * s) * scale) as f32,
+        ]
+    };
+    let pts = [
+        sample(-0.25, 0.5),
+        sample(0.25, 0.5),
+        sample(0.25, 1.0),
+        sample(-0.25, 1.0),
+    ];
+    assert_eq!(
+        unsafe { init_ground(pts.as_ptr().cast(), 50., 50., 50., 0.) },
+        0
+    );
+    let [x, y] = target([320., 336.]).unwrap();
+    assert!(x.abs() < 0.01 && (y - 43.11).abs() < 0.05);
+}
+
 pub fn init() {
     let c: Value = serde_json::from_str(include_str!("../../point/tile-50cm.json")).unwrap();
     let pts: [[f32; 2]; 5] = serde_json::from_value(c["points"].clone()).unwrap();
