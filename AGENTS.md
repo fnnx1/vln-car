@@ -59,7 +59,36 @@
 
 ## Git 提交格式
 
-首次提交为 `first commit`。后续使用 redjue.git-commit-plugin 默认 Angular 模板 `<icon> <type>(<scope>): <subject>`。图标与插件类型对应，英文摘要用小写动词原形开头，末尾不加句号。例如 `🐳 chore(repo): clean up obsolete benchmarks`。
+所有新提交（含命令行和 Agent 生成的提交）统一使用 [redjue.git-commit-plugin](https://marketplace.visualstudio.com/items?itemName=redjue.git-commit-plugin) 1.5.0 默认 Angular 模板，开启图标。已有根提交 `first commit` 仅为历史记录。不要仿照旧提交中混用的图标或超长摘要。
+
+```text
+<icon> <type>(<scope>): <subject>
+
+<body>
+
+<footer>
+```
+
+- 每次只选一个主要类型，严格使用下表对应的图标。图标后和英文冒号后各留一个半角空格。不要按主题自行换图标，例如修复使用 🐞，功能使用 ✨。
+- 本仓库要求填写 scope，优先用小写模块名，如 `agent`、`sim`、`vision` 或 `repo`。跨多个独立模块可用 `*`。
+- subject 用英文祈使句，以小写动词原形开头，末尾不加句号。仅 subject 限 **20 个字符**，含空格，不计图标、类型、范围及分隔符。以插件默认 `MaxSubjectCharacters=20` 和实现中的 JavaScript `value.length` 为准。
+- body 和 footer 可省略。非空段落之间空一行。较长的动机、原有行为和改动细节放入英文正文。破坏性变更在页脚以 `BREAKING CHANGE: ` 开头，关联关闭的问题可写 `Closes #123`。
+- 提交前核对类型与图标、范围、摘要长度和暂存内容。示例为 `✨ feat(agent): resume navigation`、`🐞 fix(sim): pause on link loss`、`📃 docs(repo): define commit rules`。
+
+| 图标 | 类型 | 用途 |
+| --- | --- | --- |
+| 🎉 | init | 初始化项目 |
+| ✨ | feat | 新增功能 |
+| 🐞 | fix | 修复缺陷 |
+| 📃 | docs | 仅修改文档 |
+| 🌈 | style | 仅调整格式，不改变代码含义 |
+| 🦄 | refactor | 重构，未新增功能或修复缺陷 |
+| 🎈 | perf | 优化性能 |
+| 🧪 | test | 增补或修正测试 |
+| 🔧 | build | 修改构建系统或外部依赖 |
+| 🐎 | ci | 修改持续集成配置或脚本 |
+| 🐳 | chore | 其他维护工作 |
+| ↩ | revert | 回退提交 |
 
 ## 三维仿真约束
 
