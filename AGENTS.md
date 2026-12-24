@@ -59,7 +59,7 @@
 
 ## Git 提交格式
 
-所有新提交（含命令行和 Agent 生成的提交）统一使用 [redjue.git-commit-plugin](https://marketplace.visualstudio.com/items?itemName=redjue.git-commit-plugin) 1.5.0 默认 Angular 模板，开启图标。已有根提交 `first commit` 仅为历史记录。不要仿照旧提交中混用的图标或超长摘要。
+所有新提交（含命令行和 Agent 生成的提交）统一使用 [redjue.git-commit-plugin](https://marketplace.visualstudio.com/items?itemName=redjue.git-commit-plugin) 1.5.0 默认 Angular 模板，开启图标。根提交使用 `🎉 init(repo): initialize project`。
 
 ```text
 <icon> <type>(<scope>): <subject>
