@@ -32,7 +32,42 @@ pub fn run(preview: bool) -> Result<()> {
     let task = std::env::args()
         .nth(2)
         .ok_or(anyhow::anyhow!("Supply a task"))?;
-    let key = std::env::var("DEEPSEEK_API_KEY")?;
+    let args: Vec<_> = std::env::args().skip(3).collect();
+    ensure!(
+        args.iter().all(|a| matches!(
+            a.as_str(),
+            "--expert" | "--scan-first" | "--scan-only" | "--plan-only" | "--require-travel"
+        )),
+        "Unknown option"
+    );
+    let flag = |name: &str| args.iter().any(|a| a == name);
+    let scan_only = flag("--scan-only");
+    let plan_only = flag("--plan-only");
+    ensure!(
+        !scan_only || !(plan_only || flag("--expert")),
+        "Scan only is offline"
+    );
+    let expert = if flag("--expert") || plan_only {
+        Some(std::env::var("LUCIFERAI_API_KEY")?)
+    } else {
+        None
+    };
+    std::env::remove_var("LUCIFERAI_API_KEY");
+    let executor = std::env::var("VLN_EXECUTOR").unwrap_or_else(|_| "deepseek".into());
+    let key = if plan_only || scan_only {
+        String::new()
+    } else {
+        std::env::var(if executor == "official" {
+            "DEEPSEEK_API_KEY"
+        } else {
+            "INFERMESH_API_KEY"
+        })?
+    };
+    let optics = std::env::var("VLN_SCAN_HFOV_DEG")
+        .ok()
+        .map(|v| Optics::measured(v.parse()?))
+        .transpose()?;
+    std::env::remove_var("INFERMESH_API_KEY");
     std::env::remove_var("DEEPSEEK_API_KEY");
     let mut token = String::new();
     if !preview {
@@ -57,37 +92,68 @@ pub fn run(preview: bool) -> Result<()> {
     };
     let mut s = frame()?;
     s["task"] = json!(task);
-    let mut mission = Mission::new(&s, key, preview)?;
-    loop {
-        let state = mission.step(&s);
-        let mut cmd = state["cmd"].clone();
-        if !cmd.is_null() {
-            ensure!(!preview, "Preview cannot command motion");
-            cmd["agent_epoch"] = mission.epoch.clone();
-            let ack: V = serde_json::from_str(&http("/", Some((&token, &cmd)))?)?;
-            ensure!(ack.get("error").is_none(), "Command rejected");
-        }
-        if state["phase"] == "Finished" {
-            break;
-        }
-        thread::sleep(Duration::from_millis(
-            if matches!(mission.phase, Phase::Deciding(..)) {
-                180
+    s["executor"] = json!(executor);
+    s["scanFormat"] = json!(std::env::var("VLN_SCAN_FORMAT").unwrap_or_else(|_| "auto".into()));
+    s["requireTravel"] = json!(flag("--require-travel"));
+    s["scanFirst"] = json!(flag("--scan-first"));
+    s["mode"] = json!(if scan_only {
+        "scan"
+    } else if plan_only {
+        "plan"
+    } else {
+        "navigate"
+    });
+    let mut mission = Mission::new(&s, key, expert, preview, optics)?;
+    let mut owned = None;
+    let mut drive = || -> Result<()> {
+        loop {
+            let state = mission.step(&s);
+            let mut cmd = state["cmd"].clone();
+            if !cmd.is_null() {
+                ensure!(!preview, "Preview cannot command motion");
+                cmd["agent_epoch"] = mission.epoch.clone();
+                let ack: V = serde_json::from_str(&http("/", Some((&token, &cmd)))?)?;
+                ensure!(ack.get("error").is_none(), "Command rejected");
+                if matches!(cmd["op"].as_str(), Some("turn" | "target")) {
+                    owned = cmd["id"].as_u64().map(|id| id + 1);
+                }
+                if cmd["op"] == "stop" {
+                    owned = None;
+                }
+            }
+            if state["phase"] == "Finished" {
+                break;
+            }
+            thread::sleep(Duration::from_millis(
+                if matches!(mission.phase, Phase::Deciding(..)) {
+                    180
+                } else {
+                    55
+                },
+            ));
+            // Scans need camera evidence on each new frame. Ordinary holds do not.
+            let need_image = match &mission.phase {
+                Phase::Ready | Phase::Scanning(..) | Phase::VerifyScan(..) => true,
+                Phase::Deciding(_, job) => job.is_finished(),
+                _ => false,
+            };
+            s = if need_image {
+                frame()?
             } else {
-                55
-            },
-        ));
-        // Avoid encoding camera frames during motor heartbeats and cloud waits.
-        let need_image = match &mission.phase {
-            Phase::Ready => true,
-            Phase::Deciding(_, job) => job.is_finished(),
-            _ => false,
-        };
-        s = if need_image {
-            frame()?
-        } else {
-            serde_json::from_str(&http("/agent-state", None)?)?
-        };
+                serde_json::from_str(&http("/agent-state", None)?)?
+            };
+            if idle(&s) {
+                owned = None;
+            }
+        }
+        Ok(())
+    };
+    let result = drive();
+    if let Some(id) = owned {
+        // Floor still checks both id and epoch. Its own lease is the fallback
+        // if a failed transport cannot deliver this final stop.
+        let stop = json!({"op":"stop","id":id,"agent_epoch":mission.epoch});
+        let _ = http("/", Some((&token, &stop)));
     }
-    Ok(())
+    result
 }

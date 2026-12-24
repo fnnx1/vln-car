@@ -14,13 +14,18 @@ from PIL import Image, ImageDraw
 
 from agent.prompts import ROUTE_RECALL, SYNTHETIC as PROMPT
 
+INFERMESH_MODELS = {"deepseek": "DeepSeek/DeepSeek-V4.1-Flash", "qwen": "Qwen/Qwen4-35B-A3B"}
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+INFERMESH = urllib.request.build_opener(NoRedirect)
 THINKING = {"type": "enabled"}
-REASONING_EFFORT = "low"
-MAX_OUTPUT_TOKENS = 4096
-FOLLOWUP_THINKING = {"type": "disabled"}
-FOLLOWUP_MAX_OUTPUT_TOKENS = 2048
-RETRY_THINKING = {"type": "disabled"}
-RETRY_MAX_OUTPUT_TOKENS = 2048
+REASONING_EFFORT = "high"
+MAX_OUTPUT_TOKENS = 32768
 
 def encode(obj):
     return json.dumps(obj, ensure_ascii=False, allow_nan=False)
@@ -63,22 +68,28 @@ def dialogue_messages(system, dialogue, *, remind=True):
 
 def cloud(key, ctx, images, layout=timeline, system=PROMPT, *,
           thinking=THINKING, reasoning_effort=REASONING_EFFORT,
-          max_tokens=MAX_OUTPUT_TOKENS):
+          max_tokens=None, executor="deepseek"):
     if "_dialogue" in ctx:
         messages = dialogue_messages(system, ctx["_dialogue"], remind=not ctx.get("_independent"))
     else:
-        content = [*layout(ctx, images), {"type": "text", "text": ROUTE_RECALL}]
+        content = [*layout(ctx, images), {"type": "text", "text": "Return one JSON object using only the current capabilities."}]
         messages = [dict(role="system", content=system), dict(role="user", content=content)]
-    body = dict(model="deepseek-flash", response_format={"type":"json_object"},
+    if max_tokens is None:
+        max_tokens = 4096 if executor == "qwen" else MAX_OUTPUT_TOKENS
+    body = dict(model=INFERMESH_MODELS[executor], response_format={"type":"json_object"},
                 max_tokens=max_tokens, messages=messages)
-    if thinking is not None:
-        body["thinking"] = thinking
-    if reasoning_effort is not None:
-        body["reasoning_effort"] = reasoning_effort
-    req = urllib.request.Request("https://api.deepseek.com/chat/completions",
+    if executor == "qwen":
+        body["chat_template_kwargs"] = dict(enable_thinking=thinking == THINKING)
+    else:
+        if thinking is not None:
+            body["thinking"] = thinking
+            body["chat_template_kwargs"] = dict(enable_thinking=thinking == THINKING)
+        if reasoning_effort is not None:
+            body["reasoning_effort"] = reasoning_effort
+    req = urllib.request.Request("https://infermesh-api.jinan.opencomputing.cn/v1/chat/completions",
         encode(body).encode(), {"Authorization":"Bearer " + key, "Content-Type":"application/json"})
-    timeout = 90 if thinking == THINKING else 40
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    timeout = None if executor == "deepseek" else (90 if thinking == THINKING else 40)
+    with INFERMESH.open(req, timeout=timeout) as resp:
         result = json.load(resp)
     for choice in result.get("choices", []):
         choice.get("message", {}).pop("reasoning_content", None)
@@ -111,16 +122,18 @@ def validate(reply, ctx, *, percent=False):
         p = a[field]
         types = (int, float) if percent else (int,)
         scale = 1 if percent else 10
-        ymin, ymax = (56, 81) if percent else (600, 950)
+        ymin, ymax = (58, 91) if percent else (600, 950)
         valid = (type(a["image_id"]) is int and a["image_id"] == ctx["current_image_id"]
                  and isinstance(p,list) and len(p)==2 and all(type(v) in types for v in p)
                  and 25*scale<=p[0]<=75*scale and ymin<=p[1]<=ymax)
     elif valid and k == "manual_move":
         valid = (a["direction"] in cap[k]["directions"] and type(a["duration_ms"]) is int
                  and 0<a["duration_ms"]<=cap[k]["max_duration_ms"])
-    elif valid and k in ("rotate_left", "rotate_right"):
-        valid = (type(a["duration_ms"]) is int
-                 and cap[k]["min_ms"] <= a["duration_ms"] <= cap[k]["max_ms"])
+    elif k in ("rotate_left", "rotate_right"):
+        if not (valid and type(a["duration_ms"]) is int
+                and cap[k]["min_ms"] <= a["duration_ms"] <= cap[k]["max_ms"]):
+            raise ValueError("Rotation action must contain only type and integer duration_ms "
+                             "within the allowed range. Remove image_id and point_pct.")
     elif valid and k == "rotate":
         valid = type(a["degrees"]) is int and abs(a["degrees"]) == 30
     elif valid and k == "ask_user":
@@ -262,9 +275,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--cloud",action="store_true")
     parser.add_argument("--clear",action="store_true")
+    parser.add_argument("--executor", choices=INFERMESH_MODELS, default=os.getenv("VLN_EXECUTOR", "deepseek"))
     args = parser.parse_args()
     decide = scripted
     if args.cloud:
-        key = os.getenv("DEEPSEEK_API_KEY") or getpass.getpass("DeepSeek API key: ")
-        decide = lambda ctx, images: cloud(key,ctx,images)
+        key = os.getenv("INFERMESH_API_KEY") or getpass.getpass("InferMesh API key (hidden) ")
+        decide = lambda ctx, images: cloud(key,ctx,images,executor=args.executor)
     print(run(Path("runs"),decide,weak=not args.clear))

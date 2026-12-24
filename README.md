@@ -6,7 +6,9 @@
 
 在 x86_64 Linux 开发机准备 Rust、OpenCV 5 开发库、Python 3、npm 和 WebGL 2。首次运行 `npm --prefix sim ci`，之后运行 `npm --prefix sim start` 并打开[本地模拟器](http://127.0.0.1:8787/)。同时只用一个窗口。点击车载画面前方 30–100 cm 地面，等跟踪建立后按住 H 或执行按钮。也可先选择左转或右转。松手或空格停车。概览不能指定世界坐标。
 
-模拟器把倒置 JPEG 交给本机编译的原生 floor，按 sim/camera.json 单独生成地面标定，复用张量版 CPU 参考、双向 LK、规划、授权和 motor --floor-guarded。模拟相机水平视场 90°，直行 x=50%，Agent 可选 y=56%–81%。修改相机参数后需重新构建并重启模拟器。伪串口收到的 006–009 帧驱动虚拟底盘。世界真值只用于绘制、碰撞与状态展示。底盘按 22 × 26 cm 有向矩形碰撞，椅子只检查四根落地椅腿。运行 `node sim/world.test.js` 验证贴边、椅下通行和转向。相机、轮速增益及接触模型是估计值，未模拟打滑、FPGA 时延或实车串口延迟。未连接实车或 Agent。
+默认场景为两间并排的 3.5 × 6 m 寝室，门洞宽 1.10 m，门扇向室内打开，走廊宽 2 m。小车从蓝绿色寝室朝门出发，预设任务为穿过走廊进入隔壁橙黄色寝室。总览采用剖视，车载视角保留完整墙体。导航仅使用车载图像和运动反馈。 门扇百叶、护板、墙裙接缝和地砖碎石纹理仅用于渲染，未改变碰撞边界。
+
+模拟器把倒置 JPEG 交给本机编译的原生 floor，按 sim/camera.json 单独生成地面标定，复用张量版 CPU 参考、双向 LK、规划、授权和 motor --floor-guarded。模拟相机 640×360，水平视场 90°，直行 x=50%，Agent 可选 y=58%–91%。修改相机参数后需重新构建并重启模拟器。伪串口收到的 006–009 帧驱动虚拟底盘。世界真值只用于绘制、碰撞与状态展示。底盘按 22 × 26 cm 有向矩形碰撞，椅子只检查四根落地椅腿。运行 `node sim/world.test.js` 验证贴边、椅下通行和转向。相机、轮速增益及接触模型是估计值，未模拟打滑、FPGA 时延或实车串口延迟。未连接实车或 Agent。
 
 ## 桌面导航 Agent 模拟
 
@@ -15,12 +17,12 @@
 ```sh
 python3 -m agent.runtime                 # 离线脚本，默认弱纹理
 python3 -m agent.runtime --clear         # 离线正常通道
-python3 -m agent.runtime --cloud         # DeepSeek Flash，可加 --clear
+python3 -m agent.runtime --cloud         # InferMesh，可加 --executor qwen 或 --clear
 ```
 
-[运行器](agent/runtime.py) 仅在 --cloud 时发送合成图与模拟上下文，使用 DEEPSEEK_API_KEY 或交互隐藏输入。最多 10 轮，每轮格式或权限错误可重试一次。runs/ 每次新建目录，按编号保存图片和追加式 history.jsonl，裁剪仅影响后续请求。ask_user 暂停并结束本次模拟。
+[运行器](agent/runtime.py) 仅在 --cloud 时发送合成图与模拟上下文，使用 INFERMESH_API_KEY 或交互隐藏输入。最多 10 轮，每轮格式或权限错误可重试一次。runs/ 每次新建目录，按编号保存图片和追加式 history.jsonl，裁剪仅影响后续请求。ask_user 暂停并结束本次模拟。
 
-每次决策后，history.jsonl 记录原始 usage 和单次 metrics，usage.json 更新累计统计（包括重试）。elapsed_ms 为决策调用耗时，缓存命中率按累计命中与未命中 Token 计算。estimated_usd_range 按 [DeepSeek Flash 峰谷价](https://api-docs.deepseek.com/quick_start/pricing/) 估算美元区间。离线或缺失计数时对应指标为 null。
+每次决策后，history.jsonl 记录原始 usage 和单次 metrics，usage.json 更新累计统计（包括重试）。elapsed_ms 为决策调用耗时，缓存命中率按累计命中与未命中 Token 计算。InferMesh 费用以供应商账单为准，estimated_usd_range 保留为 null。
 
 云端请求按固定提示词、任务、逐条事件及对应图片、当前状态与权限排列。裁剪或召回早期记录会改变后续前缀。
 
@@ -67,6 +69,8 @@ cargo run --locked
 
 固定相机，确保旋转后的画面能看到前方水平地面。放一个边缘与车身平行的已知矩形，建议用胶带在有纹理的地面标四角和两条对角线交点。填左右宽度、前后长度、近边到车头前缘的纵向距离和中心相对车头中点的横向偏移，单位 cm，向右为正。定格后按近左、近右、远右、远左、中心的顺序点击。中心点不参与拟合，用于校验。仅在矩形内选点。手机表面有高度差，仅供近似验证。任一边小于 20 cm 或投影面积小于 6000 px² 的矩形只测坐标。
 
+**后续实车采集目标为 640×360 MJPEG**，直接选择摄像头的 360p 模式以保留两侧视野。缩放现有 480p 画面无法恢复已裁掉的区域。切换前需适配跟踪和坐标映射并重新标定，详见[取景复测](RESULTS.md)。
+
 板端 V4L2 取 640×480 MJPEG，OpenCV 降采样灰度解码并旋转 180°，在 320×240 上执行双向 LK 跟踪。用地面单应矩阵映射特征点，通过 RANSAC 估计相对旋转和平移，逐帧更新车头坐标系内目标。网页只显示原始 JPEG（旋转后）和板端状态，发送标定、目标和按住授权。当前未做畸变校正、绝对重定位或避障。目标离开可见区后依靠短期里程计，估计可能漂移。
 
 确认 w 前进、路径无障碍且可随时切断电源后，可用 `./point.sh live` 手动标定。相机固定且地面纹理充足，移走参照物后再选地面目标。按住执行，松手取消。live 和 floor 都只接受横偏小于 6 cm 的直行目标。直行段偏差超过 12 cm 时停车，车头前缘距目标估计不超过 5 cm 时停止。需要起点横移或末段横移时停车并提示重新选点。原分段规划的横移逻辑仅用于模拟测试。Rust 的 `--smooth` 和 `--point` 都拒绝旧横移命令，独立遥控按键不变。
@@ -91,7 +95,7 @@ Rust 子进程在行驶期间保持串口打开，每 30 ms 每轮加速最多�
 
 ### Rust 导航 Agent
 
-[Agent](agent/src/main.rs) 独立进程同时支持模拟器和板端。模拟器由 [Python 桥](agent/bridge.py) 转发摄像头和控制器状态。旧版 agent/room.py 保留作离线对照。两端共用决策状态机、完整图像历史、复核、重试、运动反馈和动作校验。电机和跟踪继续由原生 floor 管理。DeepSeek Flash 仍在云端推理。
+[Agent](agent/src/main.rs) 独立进程同时支持模拟器和板端。模拟器由 [Python 桥](agent/bridge.py) 转发摄像头和控制器状态。旧版 agent/room.py 保留作离线对照。两端共用决策状态机、完整图像历史、复核、重试、运动反馈和动作校验。电机和跟踪继续由原生 floor 管理。执行和复核使用同一个选定模型，专家规划可选。
 
 ```sh
 cargo test --locked --manifest-path agent/Cargo.toml
@@ -99,22 +103,96 @@ cargo board --manifest-path agent/Cargo.toml
 python3 -m sim.server --agent
 ```
 
-板端二进制位于 `agent/target/armv7-unknown-linux-musleabihf/release/vln-agent`。张量和融合评分的 floor 打包脚本都包含它。按 [原生服务说明](native/README.md) 启动同版本 floor，在板端另一普通用户终端运行 Agent。需要可写工作目录、curl、有效 CA、网络和环境变量 DEEPSEEK_API_KEY。两种模式都向云端发送任务及相机图像并产生费用。
+板端二进制位于 `agent/target/armv7-unknown-linux-musleabihf/release/vln-agent`。张量和融合评分的 floor 打包脚本都包含它。按 [原生服务说明](native/README.md) 启动同版本 floor，在板端另一普通用户终端运行 Agent。需要可写工作目录，云端模式另需 curl、有效 CA、网络及对应密钥，会上传任务及相机图像并产生费用。
 
 - `./vln-agent --preview "任务原文"` 只取一帧供决策，打印建议后退出，不请求运动。
 - `./vln-agent --live "任务原文"` 会驱动实车。仅在已授权、通道安全、有人可立即断电时使用。用 floor 网页 Cancel / Stop 中止任务。不要并行手动操作。任务没有轮次上限。没有硬件看门狗。
 
 Agent 通过 127.0.0.1:8765 读取 /frame 和 /agent-state，复用 floor 的 target、turn、hold、stop。等待云端期间不续运动授权。手动停车改变 cancel_epoch，在途旧指令失效。模型返回时检查控制器 ID，运动前对比缩略图，明显变化则结束任务。该检查无法保证检测到运动障碍。板端选点纵向范围和车身边缘参考由当前地面标定投影生成，最终用 floor 复验。模拟器单独使用 90 度相机配置。长任务保留完整历史，图片按需读盘，curl 从临时文件上传请求，磁盘空间和 API 上下文仍有限。
 
-### DeepSeek Flash 寝室导航
+### InferMesh 寝室导航
 
-[英文提示词](agent/room.txt) 分开定义寝室导航和合成测试的动作协议。用户任务原文保留，网页状态、操作日志和控制器事件统一为英文 ASCII。模型输出文本也执行 ASCII 校验，避免异常响应把非英文状态带进日志。首轮 DeepSeek Flash 使用 low reasoning effort 和 4096-token 输出预算，必须建立 `task_model`。有序目标按指定参照比较候选，分别记录可见、经过和到达。选点前检查两侧轮迹与近处杂物，远处顺序未明时仍可沿清晰路线推进。观察、任务理解和规划字段均不设字数限制，按决策需要维护地标、次序、未决问题和失败经验。后续请求原样携带此结构，关闭思考并使用 2048-token 预算。连续转向至少三次、疑似重见旧视角或连续两次选点停滞时，Agent 直接开启思考复核路线。自动复核距上次复核或主动分析至少三轮。后续快速决策可通过 request_analysis 在 observation 指明疑问和图号。主动和自动复核均先额外调用一次独立快速评估，仅输入用户任务、全部原图及运动事件，不提供历史对话、问题或红点图。独立报告 independent_review 无动作权限，格式错误或网络不可用时丢弃。主模型随后结合完整历史开启思考裁决，沿用 4096-token 预算。首轮和复核裁决要求返回 decision_summary，含 evidence、alternative、uncertainty、next_check。网页显示报告和摘要，history.jsonl 保存独立报告与 reply.decision_summary，不记录内部推理。分析期间保持停车，仅最终决策更新计划。深度思考的网络读写超时为 90 秒，快速调用为 40 秒。主决策超时后复用当前画面及已有复核报告，每帧最多快速重试一次，再超时则停车结束。模型只在新证据改变理解时提交带原因的字段级 `task_model_update`。JSON 解析或校验失败时保持停车，逐次追加本轮错误并关闭思考，每次 2048 tokens，最多重试 3 次。帧历史按 image_id 排序，记录主机接帧单调时间、相邻间隔、动作请求、控制器事件和视觉跟踪反馈。轮指令不是轮速测量。思考内容不显示给网页，只解析最终 JSON。寝室导航在最近两次选点均报告累计进度不足、连续转向至少三次、疑似重见旧视角、连续刷新至少两次或到达局部点时，按需将英文提醒写入请求末尾的 `reminders`。可在 history.jsonl 的 context 中核对触发情况。提醒只影响模型决策，不授予新动作或延长运动授权。运行 `python3 -m unittest agent.test_prompts` 验证 Python 对照版及共用提示词。
+模拟网页的 **Pause** 保留当前任务和历史，**Resume** 在停稳后继续。窗口失焦但页面仍在渲染时自动导航照常运行，手动驾驶失焦停车。隐藏标签页或通信中断超过一秒会停车并暂停，回到同一页面后点击 Resume。Stop、空格、重置、刷新后由新会话接管或服务退出都会结束原任务。已结束的任务不能恢复。
+
+模拟器 `POST /step` 在原会话和相机帧上附加一次 `pauseAgent: true` 或 `resumeAgent: true`，状态为 `Paused` 或 `Resuming`。恢复可能等待正在进行的云端调用返回，该调用仍可能计费。旧动作作废，导航用新图重新判断。单独环视从新的起始朝向重扫，单独规划不会转为执行。仅限桌面模拟，实车控制协议未变。
+
+在仓库根目录运行 `python3 -m sim.server --agent`，打开[本机页面](http://127.0.0.1:8796/)。用 `VLN_SIM_PORT=8797` 可换端口。若更新过服务端代码，请重新启动服务并刷新页面。官方使用 `DEEPSEEK_API_KEY`。InferMesh 密钥可从 `INFERMESH_API_KEY` 读取，也可在终端用 `--prompt-key` 隐藏输入，或在页面首次导航前输入。网页服务在内存中保留该密钥直到退出。两家执行服务分别缓存密钥，页面切换服务时清空输入框，不自动切换供应商。选配 `LUCIFERAI_API_KEY` 后网页默认勾选一次专家规划。请求只发往各自的固定地址，禁止自动重定向。
+
+| 角色 | 服务与模型 | 用法 |
+| --- | --- | --- |
+| 一次规划 | [LuciferAI](https://direct.luciferai.cc) 的 `gpt-6.3-astra` | 可选，Plan once with GPT-6.3-Astra |
+| 网页默认执行 | [DeepSeek 官方](https://api.deepseek.com/chat/completions) 的 `deepseek-flash` | 板端显式选择 `VLN_EXECUTOR=official` |
+| 板端默认执行 | [InferMesh](https://infermesh-api.jinan.opencomputing.cn/v1) 的 `DeepSeek/DeepSeek-V4.1-Flash` | 页面选择 DeepSeek V4.1 Flash，板端 `VLN_EXECUTOR=deepseek` |
+| 备选执行 | 同一 InferMesh 服务的 `Qwen/Qwen4-35B-A3B` | 页面选择 Qwen4 35B A3B，板端 `VLN_EXECUTOR=qwen` |
+
+- **Scan offline** 只在当前位置执行顺时针环视并显示过程图，点击可放大和翻页。无需密钥，不请求任何模型。
+- **Plan only** 仅用专家密钥生成一次规划。勾选 Scan clockwise before planning 时会先转一圈，规划后不执行路径。该操作是独立任务，再点 Start navigation 会新建任务，若仍勾选专家则再次计费。
+- **Start navigation** 按勾选项环视、规划和执行。执行模型在下拉框中二选一，不自动切换。专家使用[独立提示词](agent/expert.txt)，只接收任务、车体示意、所选格式的环视图（如有）、当前编号图和观测信息，仅可返回 task_model、plan、assessment。专家超时、出错、额外输出动作或格式不符时停车结束。执行模型必须核对暂定规划、显式更新 current_state 和 localized。后续调整、同图纠错与独立复核不再调用专家。禁用专家时由执行模型建初始规划。
+- 默认寝室任务勾选 **Require travel before finish**。须至少一段 move_to 的光流末次拟合有效且起始坐标系前向估计超过 5 cm 才开放 finish。该门槛仅拦截无位移的提前结束，不能证明到达。纯观察任务可取消勾选。
+
+**环视的证据与限制**
+
+启用环视的 Rust 导航要求在最终停车位置完成一次完整环视。finish_scan_required 为 true 时不开放 finish。模型须先确认整圈余量，无法安全旋转时保持停车，申请分析或求助。完整回环后，finish_scan_image_id 指向环视后停稳的编号图。结束时 reference_ids 必须包含该编号，observation 应结合侧后方证据与原始任务核对最终位置、朝向和完成条件。原地转向须更新朝向，但可复用同一位置的环视。任何 move_to 都会使结束证据失效。部分环视不算完成。原有行驶要求独立生效。未配置环视的板端沿用既有结束校验。
+
+启用环视时，finish 的 action.status 为 confirmed 或 probable。前者须有充分正面证据。后者须已定位、原有证据充分且环视未发现反证，action 同时给出 prior_evidence、uncertainty 和 contradiction=false，reference_ids 同时引用早于环视的编号图及环视后停稳图。证据不足或矛盾且无法安全获取新证据时，ask_user 结束为 unresolved，不能算成功。故障和取消单独报告。程序校验字段与编号，视觉判断仍由模型负责。
+
+每次环视后同一位置最多一次独立分析、六次单独转向，后续运动须在 observation 说明要获取的新证据。这个上限限制原地重复旋转，不能用移动来刻意重置。位置变化依据光流估计，不能识别绕行后回到同一位置。
+
+起步扫描由操作者确认整圈旋转空间，整个车身和车尾均需留出余量。途中模型也能在能力列表允许时请求 `{"type":"scan_clockwise"}`，并在动作外提供 observation、turn_clearance.sides 和 turn_clearance.rear。仅当光流末次拟合有效且前向位移估计超过 5 cm 才重新开放环视。转动调用原生右转和逐帧授权，期间不请求云端。视觉跟踪使用水平角度重采样和相邻帧彩色条带匹配。累计位移用于采样及触发起点搜索，约每 45° 视觉位移留一帧，最多 12 张。停车后至少等 600 ms 再用新图核对起点。反向、1.25 s 无进展、24 s 总期限、停车后起点复核失败等情况仍中止任务。重复场景、相机离轴、运动模糊和打滑都可能导致误差。
+
+若转动中相邻帧匹配失败，保留最后可靠帧，不续发 hold，不累计角度，不重置进展计时。连续 3 个新帧失配或失配期间距上次可靠匹配达到 250 ms 时，在下一次状态处理时请求停车。此前若能直接与可靠帧匹配，才恢复采样。原生运动授权仍独立到期。失配帧序号范围记录在 unmatched_seq_ranges 中。
+
+仅这种失配中断可交回部分结果。确认停车、等待至少 600 ms 并收到新图后，保存 partial.json（complete=false）。无论所选格式如何，云端导航与规划均使用已保存的独立过程原图，不标角度、不拼全景。Scan offline 不上传。执行器使用新的编号停车图重新定位，本轮禁用前进、完成和再次环视，仅允许有余量依据的短转、可用的分析或求助。取消、失联、控制权变化或停车未确认均不能触发这条恢复路径。
+
+[环视模块](agent/src/scan.rs) 将顺时针过程图保存到每次任务的 `scan-NNNN/`，NNNN 是随后决策图号。完整闭环复核成功后生成 `scan.json`。每张图的 `bearing_deg` 是相对于扫描开始方向的顺时针视觉估计，以首尾重合归一到一圈，不能当作精确转角。环视图不占 image_id，首张停车决策图仍为 1。只能在最新编号原图上选点。环视结束不证明有位移、已通过地标或周围无碰撞。
+
+网页 **Scan format** 控制本次任务的全部环视，包括途中主动环视。板端对应 `VLN_SCAN_FORMAT`。
+
+| 页面选项 | 参数 | 专家 | 执行与独立复核 |
+| --- | --- | --- | --- |
+| Auto（默认） | `auto` | 各张原图 | 编号缩略图网格 overview.jpg |
+| 360 panorama | `panorama` | 一张连续全景 | 同一张全景 |
+| Separate frames | `frames` | 带近似方位的各张原图 | 同一组原图 |
+
+选择 **360 panorama** 后点 **Scan offline**，待停车和拼接完成后打开 **View 360 panorama**。点击长图定位、拖动下方视野或用方向键环绕，Home 回到正前，Save JPEG 保存原图。左右边缘在车后相接。只浏览全景不会控制小车。
+
+[全景拼接](agent/src/scan/panorama.rs) 在停车后独立线程执行。将相邻画面按相机内参和累计视觉位移投到同一圆柱，重叠区逐行寻找颜色差异小且避开物体边缘的接缝，窄带融合，末帧与首帧同样处理。输出 `panorama.jpg`，模拟器为 2048×288，横向从左至右依次为后、左、前、右、后。只取各幅共同覆盖的纵向区域。相机偏离旋转中心，近物轮廓和地砖线可能错位。重叠不足或拼接失败时保持停车，结束任务。全景与原图的[配对实测](RESULTS.md#连续全景与离散原图对照)及[离线评分工具](agent/compare_scan.py)可用于复查。
+
+板端在任务文本之后可加 `--expert`、`--plan-only`、`--require-travel`。仅在已获实车运动授权并确认现场安全时才能使用 `--live` 加 `--scan-first` 或 `--scan-only`。仅环视无需密钥。实车默认不开放环视，须先实测当前采集模式的水平视场，以度为单位设置 `VLN_SCAN_HFOV_DEG`，当前支持 75–110°，假定主点居中。实车仍是 640×480，切勿照用模拟器的 90°。预览拒绝启动扫描。该实现只做过桌面模拟与 ARM 交叉编译。
+
+#### 重大决策前的车身位置报告
+
+Rust 执行器在转向、环视、结束，以及首次规划、要求更新状态或主动提交 current_state 时的 move_to 中，要求顶层 `body_position`。它描述动作前的位置，含 camera、center、rear、supporting_evidence、uncertainty 五项非空英文 ASCII 字符串。前三项使用同一固定地标，后两项说明观测和误差。缺少量测时明确写 unknown。普通行驶、静止求助和请求分析无需此字段。报告不代替 localized、turn_clearance 或到达证据，字段齐全也不保证视觉判断正确。见[提示原文](agent/body_position.txt)。
+
+首轮任务和独立复核都在首张车载图前放置车体参考图。仿真分别发送[镜头位置](agent/vehicle_camera.png)、[俯视尺寸](agent/vehicle_top.png)、[近地盲区](agent/vehicle_side.png)三张独立 PNG，每张都附有 vehicle_reference 标签。板端保留单张[无尺寸渲染图](agent/vehicle.png)。每张参考图在每份请求中只出现一次，随历史重发并计入图片用量。渲染图取自模拟器同一车模，蓝色镜头标识车头，不参与图像编号或地面标定。模拟相机光心在车头前 1.3 cm，车身中心和车尾分别在光心后 14.3 cm 和 27.3 cm。地面标定从车头算起，直行时检查车尾通过应使用车长 26 cm，避免重复加入相机偏移。改动相机或车模后同步更新 agent/sim_geometry.json 和 agent/draw_vehicle.py，运行 `python3 agent/draw_vehicle.py` 重绘。模拟相机的图像下沿在水平地面上投影到车头前约 25.6 cm，实车近处盲区和视场角待测。
+
+**定位不确定时如何处理**
+
+遇到岔路、改变路线或准备结束任务时，先比较固定地标、相对朝向、前进距离和车尾余量。地标离开画面或局部点到达，均不足以证明已经通过。如果不确定刚经过了什么、自己在哪一侧或是否正沿原路回看，暂停前进。在轮侧和车尾有足够空间时朝已知地标短转，每次停车后比较重叠画面，确认地标次序、位置和朝向。只有下一个视角能提供新证据时才继续转动。若无法确认旋转空间，保持停车并申请分析或求助。当前位置明确、只是前方目标尚未出现时，仍可沿已确认安全的路线短移。
+
+**回复与校验**
+
+- [主提示词](agent/room.txt)、[每轮提醒](agent/recall.txt)和[独立评估](agent/review.txt)共用车载视图编号。请求中的 `reply_guide` 按阶段提供[回复要求](agent/reply_guides.json)。合成测试使用单独的动作协议。
+- 未启用专家时首轮提交 `task_model`、`plan`、`localized`、`observation`、`decision_summary` 和 `action`。普通轮没有重要变化时可只提交 `action`。后续通过 `plan_update` 按字段覆盖，省略项继承。仍支持完整 `plan`，两种写法互斥。
+- 每次提交 `current_state` 时，必须同时提交顶层布尔值 `localized`。为 `false` 时只接受转向、`request_analysis` 或 `ask_user`。若这样的回复校验失败，同图重试进入 `recovery_only`，移除前进、结束和原地刷新能力。被拒回复不写入规划。
+- 转向时用 `observation` 说明要核对的地标，用顶层 `turn_clearance.sides` 和 `turn_clearance.rear` 分别写明两侧和车尾余量依据。短转动作只含 `type` 和 `duration_ms`，全周环视只含 `type`。若余量说明出现 [未确认等英文短语](agent/clearance_doubts.txt)，本图只保留可用的分析与求助动作。短语匹配可能误拒或漏检，无法验证视觉判断是否属实。
+- 旋转后、移动返回 `STALLED` 或 `UNCONFIRMED` 后、上次定位不明或进行复核裁决时，`state_update_required` 要求最终决策显式更新 `current_state`。若 `previously_uncertain` 为真，还须在 `observation` 中说明新证据。申请分析仅提交动作和问题，不改变规划。结束时提交完成证据、最终位置、`localized=true` 和 `remaining_plan` 字符串 `"None"`。
+
+用户任务原文保留，网页状态、操作日志和控制器事件统一为英文 ASCII。模型输出文本也执行 ASCII 校验，避免异常响应把非英文状态带进日志。
+
+DeepSeek V4.1 Flash 全程开启思考，包括专家交接、普通轮、独立复核、裁决和同图纠错。请求同时设置 thinking.type=enabled、chat_template_kwargs.enable_thinking=true 和 reasoning_effort=high。每次最多 32768 个输出 tokens（含思考）。Rust 不设置推理总时限，仅限制建立连接为 15 秒。Python 离线对照的 DeepSeek 云调用使用 timeout=None。服务端仍可能断开。等待时保持停车，若服务不返回可以手动停止任务。取消任务不能保证服务端停止计费。导航线程的相机帧龄、控制权和运动期限保护不变。
+
+Rust 专家和执行模型遇到常见网络中断、curl 超时、HTTP 408、429、500、502、503、504 或成功传输但响应无法解析为 JSON 时，保持停车，间隔 1 秒、3 秒重发相同请求，单次请求最多尝试 3 次。InferMesh HTTP 400 仅在明确报告内联图片上传时对象存储 500 且空间耗尽时重试，记录 image_storage_full，不保存错误正文。普通 400、401、403、413 等直接报错。模型动作校验与同图纠错仍独立执行。每次尝试计入 usage.json 调用次数，history.jsonl 记录 attempt、http_status、curl_exit、retry_after_s。服务端已处理但响应丢失时，重发可能重复计费。
+
+Qwen 保持原配置，无专家首轮及复核裁决开启思考，4096 tokens、90 秒。专家交接、普通轮、独立复核和纠错关闭思考，2048 tokens、40 秒。Qwen 主决策超时后同图快速重试一次。Astra 仍为 4096 tokens、90 秒。
+
+有序目标按指定参照比较候选，分别记录可见、经过和到达。选点前检查两侧轮迹与近处杂物，远处顺序未明时仍可沿清晰路线推进。观察、任务理解和规划字段均不设字数限制，按决策需要维护地标、次序、未决问题和失败经验。后续请求原样携带此结构。连续转向至少三次、疑似重见旧视角或连续两次选点停滞时，Agent 直接开启思考复核路线。自动复核距上次复核或主动分析至少三轮。后续决策可通过 request_analysis 在 observation 指明疑问和图号。主动和自动复核均先额外调用一次独立评估，仅输入用户任务、未编号车体图、全部编号车载原图、所选格式的环视图和运动事件，不提供历史对话、问题或红点图。独立报告 independent_review 无动作权限，格式错误或网络不可用时丢弃。主模型随后结合完整历史开启思考裁决。无专家的首轮和复核裁决要求返回 decision_summary，含 evidence、alternative、uncertainty、next_check。网页显示报告和摘要，history.jsonl 保存独立报告与 reply.decision_summary，不记录内部推理。分析期间保持停车，仅最终决策更新计划。模型只在新证据改变理解时提交带原因的字段级 `task_model_update`。JSON 解析或校验失败时保持停车，逐次追加本轮错误，沿用各模型的纠错预算，最多重试 3 次。帧历史按 image_id 排序，记录主机接帧单调时间、相邻间隔、动作请求、控制器事件和视觉跟踪反馈。轮指令不是轮速测量。思考内容不显示给网页，只解析最终 JSON。寝室导航在选点移动或旋转后提醒核对定位，在最近两次选点均报告累计进度不足、连续转向至少三次、疑似重见旧视角、静止刷新后或到达局部点时，按需将英文提醒写入请求末尾的 `reminders`。可在 history.jsonl 的 context 中核对触发情况。提醒只影响模型决策，不授予新动作或延长运动授权。运行 `python3 -m unittest agent.test_prompts agent.test_mission` 检查 Python 对照版及 Rust 进程级协议，测试用本地替代响应。
 
 每段 move_to 的历史反馈还包括选点的百分比、图像像素和标定地面坐标，以及板端 ground_flow 累计估计（动作起始坐标系下前向/横向位移、转角、有效匹配数和失配数）。百分比原点在左上，x 向右、y 向下。光流复用已有双向 LK/RANSAC 结果，不增加一次图像遍历。估计会漂移，失配后覆盖可能不完整。独立旋转和纯观察明确缺测，光流本身不能证明实际车身运动、抵达、障碍接触或打滑。稀疏观测下不要求穷尽验证，模型可依据现有证据判断是否完成，并简要说明重要的不确定性。
 
-在根目录运行 `python3 -m sim.server --agent`，可预设 DEEPSEEK_API_KEY，否则首次在网页输入密钥（仅保留在服务进程内存中）。打开 http://127.0.0.1:8796/，编辑任务并点击「开始导航」。可用 VLN_SIM_PORT 更换端口。保持单窗口在前台，空格中止。任务不设调用轮次上限，持续调用会产生费用。每次请求按 user 和 assistant 交替发送本任务全部决策图片、运动事件和通过校验的模型回复。主动分析请求保留在对话中，内部思考和被拒绝的回复不进入历史。选点标记副本随结果追加，原图和已发送的对话前缀保持不变。新任务独立建档，长任务可能超出 API 请求或上下文限制，结束后可从当前位置继续新任务，或先重置场景。车载回放只保留在当前页面，刷新会丢失。模拟相机图与事件历史会发给 DeepSeek，逐轮 JPEG、history.jsonl 和 usage.json 保存在 runs/room-rust-*。finish 是模型的判断，需独立核对终点。
+保持单窗口在前台，空格或 Stop 中止。页面失联超过 1 秒会清除待发指令并关闭当前 Agent，已发出的云端请求仍可能计费。任务不设调用轮次上限，持续调用会产生费用。每次请求按 user 和 assistant 交替发送本任务全部决策图片、运动事件和通过校验的模型回复。主动分析请求保留在对话中，内部思考和被拒绝的回复不进入历史。选点标记副本随结果追加，原图和已发送的对话前缀保持不变。新任务独立建档，长任务可能超出 API 请求或上下文限制，结束后可从当前位置继续新任务，或先重置场景。车载回放只保留在当前页面，刷新会丢失。逐轮 JPEG、history.jsonl 和 usage.json 保存在 `runs/room-rust-*/`。usage.json 按模型记录调用次数、耗时和可用的用量。finish 是模型的判断，需独立核对终点。
 
-三维模拟中，VLM 每轮返回完整 plan（global_plan、current_state、remaining_plan）。最新计划随下一轮请求附在历史末尾，允许根据新图自主重规划，用户任务和原始事件保持不变。可用 rotate_left / rotate_right 分步原地观察，也可在可见通路上选点换视角。旋转幅度由 VLM 通过 duration_ms 指定（整数 300–1800 毫秒），按时间限制授权，实际角度未知，每次停车复看消耗一轮决策。
+三维模拟中，Agent 将合并后的最新计划（global_plan、current_state、remaining_plan）附在下一轮请求末尾，允许根据新图自主重规划，用户任务和原始事件保持不变。可用 rotate_left / rotate_right 分步原地观察，也可在可见通路上选点换视角。旋转幅度由 VLM 通过 duration_ms 指定（整数 300–1800 毫秒），按时间限制授权，实际角度未知，每次停车复看消耗一轮决策。
 
 对于方向和次序任务，Agent 提示模型保持原参照系，在通路清楚时短移换视点，方向不明时再转向。模型可用 reference_ids 从本轮图像中选最多 3 张关键图作为重点参照。选点后在原图副本 `*.marked.jpg` 上用红点标出控制器回报位置，缺失时采用请求位置。随图元数据关联结果图号及 REACHED、STALLED 或 UNCONFIRMED。最新图及本地原图保持干净。结果帧 motion_summary 给出光流净位移估计，缺失时为 null。failure_memory 汇集所有停滞或未确认到点的记录，不能直接推断碰撞。重试复用同一组图，成功后清空本轮错误。
 

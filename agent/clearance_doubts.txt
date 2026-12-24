@@ -1,0 +1,20 @@
+unverified
+unconfirmed
+unknown
+unclear
+uncertain
+unsafe
+not verified
+not confirmed
+not clear
+cannot verify
+cannot confirm
+cannot rule out
+assumed
+did not report contact
+no collision reported
+no contact reported
+no reported contact
+no reported collision
+no collision was reported
+no contact was reported

@@ -1,9 +1,23 @@
 import camera from './camera.json' with {type:'json'}
 // Metres. Y is up, the entrance faces -Z. Layout estimates, not a survey.
-export const room = {width:3.5, length:6, tile:0.5, start:2.45,
+export const room = {width:3.5, length:6, tile:0.5, start:-.45, startYaw:Math.PI, hall:2, door:1.10,
   carWidth:0.22, carLength:0.26, ...camera,
   targetX:0.12, targetZ:-2.26, deskX:1.33, rows:[-1.4,1.05]}
-export const obstacles=[]
+// Structural footprints in metres, shared by rendering and collision tests.
+const {width:w,length:l,hall,door}=room
+export const rooms=[0,w]
+export const front=l/2, end=front+hall
+export const divider=[w/2,0,.10,l]
+export const entries=rooms.map(x=>{
+  const side=(w-door)/2
+  return {
+    x,
+    piers:[-1,1].map(s=>[x+s*(door+side)/2,front,side,.14]),
+    // Fully open inward. Hinges are on opposite sides in the two rooms.
+    leaf:[x+(x===0?-1:1)*(door/2-.025),front-door/2,.05,door]
+  }
+})
+export const obstacles=[divider,...entries.flatMap(e=>[...e.piers,e.leaf])]
 export function chairLegs(x,z){
   const legs=[]
   for(const a of [-1,1])for(const b of [-1,1])legs.push([x+a*.17,z+b*.18,.034,.034])
@@ -15,7 +29,7 @@ export function clear(x,z,yaw){
   const c=Math.cos(yaw),s=Math.sin(yaw),C=Math.abs(c),S=Math.abs(s)
   const u=room.carWidth/2,v=room.carLength/2
   const rx=C*u+S*v,rz=S*u+C*v
-  if(Math.abs(x)+rx>room.width/2 || Math.abs(z)+rz>room.length/2)return false
+  if(x-rx < -w/2 || x+rx > 1.5*w || z-rz < -front || z+rz > end)return false
   return obstacles.every(([cx,cz,w,d])=>{
     const dx=x-cx,dz=z-cz
     return Math.abs(dx)>=rx+w/2 || Math.abs(dz)>=rz+d/2 ||

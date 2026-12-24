@@ -126,6 +126,8 @@ def reminders(progress, event):
     if progress["consecutive_refreshes"] >= 2:
         notes.append("Repeated refreshes cannot reveal a static blind spot. Identify what could "
                      "change while waiting, or choose a safe new viewpoint or ask for help.")
+    if progress["stalled_moves"] == 1 and model_event(event).startswith(NO_PROGRESS):
+        notes.append("Possible stall. Check partial movement and clearance. If localized, prefer a short clear alternative. Retry the same path only once for plausible slip with verified clearance.")
     if progress["stalled_moves"] >= 2:
         notes.append("Compare the stalled approaches using fixed landmarks. If they targeted the same "
                      "gap, changing coordinates alone is not a new route. Inspect a specific occlusion "

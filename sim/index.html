@@ -1,20 +1,52 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VLN / Room Simulator</title>
 <style>
-*{box-sizing:border-box}body{margin:0;font:14px system-ui;color:#233b40;background:#e7eae6}header,footer,.row,nav{display:flex;align-items:center;gap:12px}header{padding:0 3vw;height:68px;background:#fcfcf8;border-bottom:1px solid #d4dbd6}b{font-size:18px}small,label{letter-spacing:1.6px;font:600 11px monospace}small{color:#698080}button{cursor:pointer;border:1px solid #cdd7d2;background:#fff;color:inherit;border-radius:8px;padding:9px 14px;font-weight:600}button:hover,.active{background:#16695e;color:white}main{display:grid;grid-template-columns:1fr 324px;height:calc(100dvh - 68px)}section{position:relative;min-width:0;overflow:hidden}nav{position:absolute;top:20px;left:22px;gap:6px}canvas{display:block;width:100%;height:100%;touch-action:none}aside{background:#152d31;color:#e9f3ef;padding:22px;overflow:auto}aside button{background:#274448;border-color:#446065}label{color:#96c5ba}#mini{aspect-ratio:4/3;margin:14px 0;background:#244146;border-radius:10px;overflow:hidden;cursor:pointer}.row{justify-content:space-between}hr{border:none;border-top:1px solid #345055;margin:20px 0}output{font:15px monospace;color:#acf2cb}p{line-height:1.8;color:#b7caca;font-size:13px}footer{position:absolute;bottom:18px;left:20px;background:#fffc;padding:10px 14px;border-radius:10px;font-size:12px}#keys{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}#keys button{touch-action:none;user-select:none;padding:10px 2px}#status{color:#ffcb83}i{display:grid;place-items:center;background:#11695e;color:white;border-radius:9px;width:36px;height:36px;font:bold 19px monospace}
+*{box-sizing:border-box}body{margin:0;font:14px system-ui;color:#233b40;background:#e7eae6}header,footer,.row,nav{display:flex;align-items:center;gap:12px}header{padding:0 3vw;height:68px;background:#fcfcf8;border-bottom:1px solid #d4dbd6}b{font-size:18px}small,label{letter-spacing:1.6px;font:600 11px monospace}small{color:#698080}button{cursor:pointer;border:1px solid #cdd7d2;background:#fff;color:inherit;border-radius:8px;padding:9px 14px;font-weight:600}button:hover,.active{background:#16695e;color:white}main{display:grid;grid-template-columns:1fr 324px;height:calc(100dvh - 68px)}section{position:relative;min-width:0;overflow:hidden}nav{position:absolute;top:20px;left:22px;gap:6px}canvas{display:block;width:100%;height:100%;touch-action:none}aside{background:#152d31;color:#e9f3ef;padding:22px;overflow:auto}aside button{background:#274448;border-color:#446065}label{color:#96c5ba}#mini{aspect-ratio:16/9;margin:14px 0;background:#244146;border-radius:10px;overflow:hidden;cursor:pointer}.row{justify-content:space-between}hr{border:none;border-top:1px solid #345055;margin:20px 0}output{font:15px monospace;color:#acf2cb}p{line-height:1.8;color:#b7caca;font-size:13px}footer{position:absolute;bottom:18px;left:20px;background:#fffc;padding:10px 14px;border-radius:10px;font-size:12px}#keys{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}#keys button{touch-action:none;user-select:none;padding:10px 2px}#status{color:#ffcb83}i{display:grid;place-items:center;background:#11695e;color:white;border-radius:9px;width:36px;height:36px;font:bold 19px monospace}
 @media(max-width:800px){main{display:block;height:auto}section{height:60vh}aside{height:auto}header small{display:none}#mini{max-width:360px}footer{bottom:6px;left:5px}nav{top:8px;left:8px}}
 #pilot textarea,#key{display:block;width:100%;font:14px/1.5 system-ui;background:#0e2428;color:white;border:1px solid #4b6d70;border-radius:8px;padding:10px;margin:10px 0;resize:vertical}
 #pilot :focus-visible{outline:2px solid #86e0bf}#run{background:#91ebc8;color:#123d36;flex:1}#run:disabled{opacity:.65;cursor:default}#cancel{color:#ffd0b7}#journal{overflow-wrap:anywhere}#journal:empty{display:none}
+#pilot select{color:#acf2cb;background:#0e2428;border:1px solid #4b6d70;border-radius:6px;padding:6px;font-size:12px;max-width:58%}#options{display:grid;gap:8px;margin:12px 0}#options label{letter-spacing:0;font:13px system-ui;color:#dbede7}input[type=checkbox]{accent-color:#91ebc8;vertical-align:middle;margin:0 8px 0 0}
+#scanHint{margin:0;color:#a8c7c4;font-size:12px}#openPanorama{width:100%;color:#acf2cb}#openPanorama img{display:block;width:100%;margin:0 0 6px;border-radius:4px}
+#pilot .row{gap:6px}#pilot button{padding:9px 10px}#pilot button:disabled{opacity:.55;cursor:default}#pilot p{line-height:1.45}#local,#plan{flex:1}
+#views{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:8px}#views button{padding:0;border:0;position:relative;overflow:hidden;border-radius:5px}#views img{width:100%;display:block}#views span{position:absolute;bottom:0;left:0;font:11px monospace;background:#10282bdf;padding:2px 4px}
+#pilot dialog{border:0;border-radius:10px;padding:10px;background:#152d31;color:white}#pilot dialog::backdrop{background:#10282baa}#gallery img{display:block;width:min(82vw,900px);margin-bottom:10px}
+#panDialog{width:min(94vw,1120px);max-height:96dvh}#panDialog a{color:#acf2cb;margin-left:auto;padding:8px}#panDialog .row{flex-wrap:wrap}#panDialog p{margin:8px 0}
+#panStrip{position:relative;cursor:crosshair;touch-action:pan-y}#panStrip img{display:block;width:100%;user-select:none}#panMarker{position:absolute;top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 3px #000;pointer-events:none}
+#panLabels{position:relative;height:24px;color:#acf2cb;font:12px/24px monospace}#panLabels span{position:absolute;transform:translateX(-50%)}#panLabels span:first-child{transform:none}#panLabels span:last-child{right:0;transform:none}
+#panDetail{height:clamp(118px,34dvh,360px);cursor:grab;border-radius:5px}#panDetail:active{cursor:grabbing}
+@media(max-width:460px){#pilot .row{flex-wrap:wrap}#pilot select{max-width:100%}#panDialog a{font-size:12px;padding:6px}#pilot #gallery button{padding:8px}}
 </style>
-<header><i>V</i><b>VLN / Room Simulator</b><small>PYNQ-Z1 | DORM 01</small><span style="flex:1"></span><small>Local simulation | No hardware connected</small><button id="reset">Reset</button></header>
+<header><i>V</i><b>VLN / Room Simulator</b><small>PYNQ-Z1 | DORMS 01 / 02</small><span style="flex:1"></span><small>Local simulation | No hardware connected</small><button id="reset">Reset</button></header>
 <main><section><div id="stage" style="height:100%"></div><nav><button class="active">Orbit view</button><button>Top view</button><button>Robot view</button></nav><footer>Drag to orbit | Scroll to zoom | Click floor in robot view | Tile size 0.5 m</footer></section>
-<aside><div id="pilot" hidden><div class="row"><label for="task">Navigation task</label><label>DEEPSEEK FLASH</label></div>
-<textarea id="task" maxlength="500" rows="3" placeholder="Enter a destination, waypoint, or exploration goal">走到寝室末尾有白色标签的纸箱前</textarea>
-<div id="auth" hidden><input type="password" id="key" maxlength="512" autocomplete="off" aria-label="DeepSeek API Key" placeholder="DeepSeek API Key"><p>The key stays in local server memory. Starting sends the task and simulated camera images to DeepSeek.</p></div>
-<p style="margin:6px 0">No turn limit | API usage is billed | Rotation 0.3-1.8 seconds</p><div class="row"><button id="run" disabled>Start navigation</button><button id="cancel">Stop</button></div>
-<p id="journal" style="white-space:pre-wrap;max-height:21vh;overflow:auto;color:#d3f6e8"></p><hr></div><div class="row"><label id="feed">01 Robot camera</label><label>640 x 480</label></div><div id="mini"></div>
+<aside><div id="pilot" hidden><div class="row"><label for="task">Navigation task</label><select id="executor" aria-label="Navigation model"><option value="official">DeepSeek Flash (official)</option><option value="deepseek">InferMesh DeepSeek V4.1 Flash</option><option value="qwen">InferMesh Qwen4 35B A3B</option></select></div>
+<textarea id="task" maxlength="500" rows="3" placeholder="Enter a destination, waypoint, or exploration goal">从当前寝室出门，沿走廊找到隔壁寝室，穿过门口，整车进入后在室内过道停下。</textarea>
+<div id="auth" hidden><input type="password" id="key" maxlength="512" autocomplete="off" aria-label="DeepSeek API Key" placeholder="DeepSeek API Key"><p>The key stays in local server memory. Only navigation needs this key.</p></div>
+<div id="options">
+<label><input type="checkbox" id="scanFirst" checked>Scan clockwise before planning</label>
+<div class="row"><label for="scanFormat">Scan format</label><select id="scanFormat" aria-describedby="scanHint">
+<option value="auto">Auto</option><option value="panorama">360 panorama</option><option value="frames">Separate frames</option>
+</select></div>
+<p id="scanHint">The expert gets full frames. The navigator gets a numbered grid.</p>
+<label><input type="checkbox" id="travel" checked>Require travel before finish</label>
+<label><input type="checkbox" id="expert" disabled>Plan once with GPT-6.3-Astra</label>
+</div>
+<div class="row"><button id="local" disabled>Scan offline</button><button id="plan" disabled>Plan only</button></div>
+<p id="billing"></p>
+<div class="row"><button id="run" disabled>Start navigation</button><button id="pause" disabled>Pause</button><button id="cancel">Stop</button></div>
+<div id="sweep" hidden><p class="row"><label>Clockwise views</label><span id="count"></span></p>
+<button id="openPanorama" hidden><img alt="">View 360 panorama</button><div id="views"></div></div>
+<dialog id="panDialog" aria-labelledby="panTitle">
+<div class="row"><strong id="panTitle">360 panorama</strong><a id="savePanorama" download="vln-panorama.jpg">Save JPEG</a><button id="panClose">Close</button></div>
+<p>Tap the full strip to look around. Directions refer to the start of this scan.</p>
+<div id="panStrip"><img id="panorama" alt="Full clockwise panorama from rear through front to rear" draggable="false"><span id="panMarker"></span></div>
+<div id="panLabels"><span>Rear</span><span style="left:25%">Left</span><span style="left:50%">Front</span><span style="left:75%">Right</span><span>Rear</span></div>
+<canvas id="panDetail" tabindex="0" role="slider" aria-label="Panorama direction" aria-valuemin="0" aria-valuemax="359" aria-valuenow="0"></canvas>
+<div class="row"><p>Drag or use arrow keys to pan. Home faces front.</p><button id="panStop">Stop</button></div>
+</dialog>
+<dialog id="gallery"><img alt="Clockwise camera view"><div class="row"><button id="prev">Previous</button><span></span><button id="next">Next</button><button id="close">Close</button></div></dialog>
+<p id="journal" style="white-space:pre-wrap;max-height:21vh;overflow:auto;color:#d3f6e8"></p><hr></div><div class="row"><label id="feed">01 Robot camera</label><label>640 x 360</label></div><div id="mini"></div>
 <div class="row"><strong>Live preview</strong><button id="save">Export camera image</button></div><hr>
 <div class="row"><label>02 Simulation state</label><span id="status"></span></div><p>Lateral / Forward / Heading</p><output id="pose"></output><hr>
 <div class="row"><label>03 Board floor control</label><button id="stop">Space: stop</button></div><p>Click visible floor 30-100 cm ahead in the robot view or select a turn, then hold H to execute. Releasing stops the robot.</p><div id="keys"><button id="l">Turn left</button><button id="hold">Execute H</button><button id="r">Turn right</button></div><p id="feedback"></p>
-<p>Robot dimensions and camera pose are estimates. Motion uses planar kinematics and circular collision boundaries.</p></aside></main>
-<script type="module" src="room.js?v=7"></script></html>
+<p>Robot dimensions and camera pose are estimates. Motion uses planar kinematics and oriented rectangular collision boundaries.</p></aside></main>
+<script type="module" src="room.js?v=15"></script></html>

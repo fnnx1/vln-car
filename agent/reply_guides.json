@@ -1,0 +1,102 @@
+{
+  "initial": {
+    "example": {
+      "observation": "Visible evidence in image 1",
+      "task_model": {
+        "goal": "Requested outcome",
+        "reference_frame": "Anchor for directions",
+        "target_and_order": "Target and sequence",
+        "success_evidence": "Observable completion criteria",
+        "constraints_and_unknowns": "Constraints and missing evidence"
+      },
+      "plan": {
+        "global_plan": "Route stages and reference frame",
+        "current_state": "Location, heading and uncertainty in image 1",
+        "remaining_plan": "Active stage, next visible check and later stages"
+      },
+      "decision_summary": {
+        "evidence": "Key facts from image 1",
+        "alternative": "Strongest alternative or none",
+        "uncertainty": "Unresolved issue",
+        "next_check": "Observable test"
+      },
+      "localized": true,
+      "action": {
+        "type": "observe"
+      }
+    }
+  },
+  "routine": {
+    "required": [
+      "action"
+    ],
+    "omit": [
+      "task_model",
+      "plan",
+      "decision_summary"
+    ],
+    "instruction": "Action alone suffices for routine progress. Include observation for rotations or nearby hazards. For location changes, uncertainty or finish add observation, plan_update and localized. If unsure what passed, set localized=false and turn to check if safe."
+  },
+  "reassess": {
+    "required": [
+      "action",
+      "plan_update",
+      "localized"
+    ],
+    "omit": [
+      "task_model",
+      "plan",
+      "decision_summary"
+    ],
+    "instruction": "Report localized and update plan_update.current_state with image IDs, location, heading and uncertainty. Include observation for recovery, rotations, hazards or finish. For request_analysis send only observation and action."
+  },
+  "review": {
+    "example": {
+      "observation": "Landmark evidence, movement and any unresolved location or clearance issue",
+      "plan_update": {
+        "current_state": "Position and heading, confirmed or uncertain, with evidence"
+      },
+      "decision_summary": {
+        "evidence": "Visible facts with image IDs",
+        "alternative": "Strongest alternative or none",
+        "uncertainty": "Unresolved issue",
+        "next_check": "Observable test"
+      },
+      "localized": false,
+      "action": {
+        "type": "ask_user",
+        "message": "Specific help needed if no safe view is available"
+      }
+    },
+    "instruction": "Use these keys for review. Choose your own action based on evidence. Add changed plan fields inside plan_update. Exclude task_model and plan."
+  },
+  "recovery": {
+    "instruction": "Keep localized=false. Read plan.current_state for unresolved hazards. A clear forward path does not show the rear swing. If either side or rear may be blocked, choose the stopped example. Otherwise rotate toward a known landmark. Use your own evidence, direction and duration.",
+    "stopped_example": {
+      "localized": false,
+      "observation": "The rear corner may still be beside the obstacle.",
+      "plan_update": {
+        "current_state": "Unresolved position and hidden hazard with image IDs"
+      },
+      "action": {
+        "type": "ask_user",
+        "message": "Can you check the hidden rear corner before a turn?"
+      }
+    },
+    "turn_example": {
+      "localized": false,
+      "observation": "Which known feature should reappear and what it will resolve",
+      "plan_update": {
+        "current_state": "Unresolved location and heading with image IDs"
+      },
+      "turn_clearance": {
+        "sides": "Evidence for both wheel paths in this view",
+        "rear": "Evidence for the rear sweep from the approach"
+      },
+      "action": {
+        "type": "rotate_left",
+        "duration_ms": 450
+      }
+    }
+  }
+}

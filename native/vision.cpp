@@ -60,6 +60,19 @@ extern "C" int decode(unsigned char *jpg, int len, unsigned char *dst) try {
 } catch (...) {
   return -1;
 }
+#ifndef BOARD
+// Keep the PL-compatible bottom strip at its original buffer indices.
+// Rust owns a zeroed 320x240 buffer. Only its final 180 rows contain pixels.
+extern "C" int decode_room(unsigned char *jpg, int len, unsigned char *dst) try {
+  auto im = imdecode(Mat(1, len, CV_8U, jpg), IMREAD_REDUCED_GRAYSCALE_2);
+  if (im.size() != Size(320, 180))
+    return -1;
+  flip(im, gray(dst).rowRange(60, 240), -1);
+  return 0;
+} catch (...) {
+  return -1;
+}
+#endif
 extern "C" int upright(unsigned char *jpg, int len, unsigned char *dst,
                        int cap) try {
   auto im = imdecode(Mat(1, len, CV_8U, jpg), IMREAD_COLOR);

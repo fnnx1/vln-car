@@ -1,8 +1,11 @@
+import {finishes} from './finishes.js'
+import {vehicle} from './vehicle.js'
 import * as T from './node_modules/three/build/three.module.js'
-import {room as R,advance,chairLegs,obstacles} from './world.js?v=3'
+import {room as R,advance,chairLegs,obstacles,rooms,entries,divider,front,end} from './world.js?v=5'
 const $=id=>document.getElementById(id)
 const scene=new T.Scene(), overview=new T.PerspectiveCamera(38,1,.03,50)
-const eye=new T.PerspectiveCamera(2*Math.atan(240/R.focal)*180/Math.PI,4/3,.012,20)
+const {imageWidth:iw,imageHeight:ih}=R
+const eye=new T.PerspectiveCamera(2*Math.atan(ih/(2*R.focal))*180/Math.PI,iw/ih,.012,20)
 const renderer=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true})
 renderer.setClearColor(0xe7eae6)
 renderer.shadowMap.enabled=true
@@ -11,19 +14,19 @@ renderer.shadowMap.autoUpdate=false
 renderer.shadowMap.needsUpdate=true
 const main=document.createElement("canvas"), mini=document.createElement('canvas')
 $('stage').append(main); $('mini').append(mini)
-mini.width=640;mini.height=480
+mini.width=iw;mini.height=ih
 const screen=main.getContext('2d'),ctx=mini.getContext('2d')
 const camera=document.createElement('canvas')
-camera.width=640;camera.height=480
+camera.width=iw;camera.height=ih
 const cameraCtx=camera.getContext('2d')
 const sensor=document.createElement('canvas')
-sensor.width=640;sensor.height=480
+sensor.width=iw;sensor.height=ih
 const raw=sensor.getContext('2d')
-raw.setTransform(-1,0,0,-1,640,480)
+raw.setTransform(-1,0,0,-1,iw,ih)
 scene.add(new T.HemisphereLight(0xfffcf6,0xced7da,1.9))
 const sun=new T.DirectionalLight(0xfff1dd,2.15)
-sun.position.set(-2,8,-3);sun.castShadow=true
-Object.assign(sun.shadow.camera,{left:-5,right:5,top:5,bottom:-5,near:.1,far:18})
+sun.position.set(-2,10,-3);sun.castShadow=true
+Object.assign(sun.shadow.camera,{left:-7,right:7,top:7,bottom:-7,near:.1,far:24})
 sun.shadow.mapSize.set(1024,1024);sun.shadow.normalBias=.006;scene.add(sun)
 const cube=new T.BoxGeometry(), mats=new Map()
 function mesh(parent,geo,color,x,y,z){
@@ -33,12 +36,13 @@ function mesh(parent,geo,color,x,y,z){
 function box(x,y,z,w,h,d,c,parent=scene){
  const m=mesh(parent,cube,c,x,y,z);m.scale.set(w,h,d);return m
 }
-const steel=0x45606a,white=0xfff9ea,wood=0xc8925e,dark=0x24333b,teal=0x267d79
+const steel=0x45606a,white=0xfff9ea,wood=0xc8925e,dark=0x24333b,teal=0x008d87
 function solid(x,z,w,h,d,c){
  obstacles.push([x,z,w,d]);return box(x,h/2,z,w,h,d,c)
 }
 const {width:W,length:L,tile:t}=R
-box(0,-.085,0,W+.08,.16,L+.08,0x889697)
+const cx=W/2,cz=R.hall/2
+box(cx,-.085,cz,2*W+.08,.16,L+R.hall+.08,0x788688)
 // Static speckled tile material; no screen-space markers in the sensor.
 const stone=document.createElement('canvas');stone.width=stone.height=512
 const ink=stone.getContext('2d')
@@ -49,55 +53,93 @@ for(let i=0;i<2400;i++){
  ink.fillStyle='rgba(65,58,50,'+(.03+random()*.32)+')'
  ink.fillRect(random()*512,random()*512,1+random()*6,1+random()*4)
 }
+for(let i=0;i<135;i++){
+ ink.fillStyle=['#60534065','#fffdf8','#36526366'][i%3]
+ ink.beginPath()
+ const x=random()*512,y=random()*512
+ ink.moveTo(x,y);ink.lineTo(x+random()*16,y+4);ink.lineTo(x+4,y+random()*14);ink.fill()
+}
+const finish=finishes(random)
 const tileMap=new T.CanvasTexture(stone)
-for(let i=0;i<W/t;i++)for(let j=0;j<L/t;j++)
- box((i+.5)*t-W/2,-.012,(j+.5)*t-L/2,t-.004,.024,t-.004,[0xe3ded1,0xe6e4d9,0xdeddd3][(i*5+j*7)%3]).material.map=tileMap
-// Walls are culled from outside to expose the room.
-const walls=[]
-for(const s of [-1,1]){
- const wall=new T.Group();scene.add(wall);walls.push(wall)
- box(s*(W/2+.04),1.42,0,.08,2.84,L,0xe6e5da,wall)
- box(s*W/2,.07,0,.04,.14,L,steel,wall)
+const palettes=[
+ {accent:0x007e93,light:0x69d9d1,fabric:0x286bc8,floor:[0xc6e4df,0xd6eee8,0xcce8e3]},
+ {accent:0xe65821,light:0xffbd48,fabric:0xd93655,floor:[0xffdfb1,0xf9d499,0xffe4ba]}
+]
+const hallTiles=[0xbfc9da,0xcbd2de,0xb7c4d6]
+for(let i=0;i<2*W/t;i++)for(let j=0;j<(L+R.hall)/t;j++){
+ const colors=j>=L/t?hallTiles:palettes[i<W/t?0:1].floor
+ box((i+.5)*t-W/2,-.012,(j+.5)*t-front,t-.004,.024,t-.004,colors[(i*5+j*7)%3]).material.map=tileMap
 }
-const back=new T.Group();scene.add(back);walls.push(back)
-box(0,1.42,-L/2-.04,W,2.84,.08,0xd0dfdb,back)
-box(0,1.65,-2.98,2.3,1.7,.06,steel,back)
-for(let i=-1;i<=1;i++)for(let j of [1.25,2.05])
- box(i*.75,j,-2.94,.71,.75,.035,0xbbe2eb,back)
-for(let s of [-1,1])for(let i=0;i<6;i++)
- box(s*(1.12+i*.08),1.46,-2.83+.05*(i%2),.1,2.45,.12,i%2?teal:0x42948d,back)
-const front=new T.Group();scene.add(front);walls.push(front)
-box(0,1.43,L/2+.04,W,2.86,.08,white,front)
-box(0,1.04,L/2,.94,2.08,.04,wood,front)
-box(.36,1,L/2-.04,.12,.05,.08,steel,front)
-for(const s of [-1,1])for(const z of R.rows){
- const x=s*R.deskX,linen=(s*z>0)?0x507695:0x478d85
- // Loft bed, guard, linen and a ladder.
- for(const u of [-1,1])for(const v of [-1,1])
-  solid(x+.39*u,z+1.02*v,.05,2.05,.05,steel)
- box(x,1.59,z,.84,.11,2.09,steel)
- box(x,1.7,z,.81,.14,2.02,white)
- box(x,1.8,z+.23,.8,.1,1.52,linen)
- box(x,1.86,z-.39,.81,.055,.28,0x9abcd0)
- box(x,1.83,z-.79,.61,.13,.32,white)
- for(const h of [1.85,2.02])box(x-s*.39,h,z-.23,.038,.035,1.58,steel)
- for(const a of [.57,.96])solid(x-s*.42,z+a,.035,1.68,.035,steel)
- for(let i=1;i<=6;i++)box(x-s*.42,.25*i,z+.765,.038,.032,.4,steel)
- solid(x,z+.78,.75,1.52,.46,wood)
- box(x-s*.38,.79,z+.78,.03,1.38,.4,0xe7c197)
- box(x-s*.4,.82,z+.67,.025,.18,.025,steel)
- solid(x+s*.05,z-.2,.65,.76,1.42,0xd9b68b)
- box(x,.77,z-.2,.74,.06,1.5,wood)
- box(x+s*.2,1.06,z-.28,.04,.42,.67,dark)
- box(x+s*.175,1.06,z-.28,.01,.36,.6,0x7192a5)
- box(x-s*.17,.81,z-.22,.15,.02,.44,dark)
- for(let i=0;i<5;i++)box(x,.94,z-.91+i*.05,.21,.27+.08*(i%2),.046,[teal,white,0xbc6245][i%3])
- const q=s*(s>0&&z<0?.53:.74)
- // Seat underside is 42.5 cm high, above the entire robot.
- for(const [lx,lz,w,d] of chairLegs(q,z))solid(lx,lz,w,.44,d,steel)
- box(q,.46,z,.42,.07,.46,s>0?0xca7042:teal)
- box(q-s*.19,.7,z,.05,.45,.46,dark)
+// Cut away near walls for the observer only. Sensor views always use full walls.
+const shell=new T.Group(),partitions=new T.Group()
+scene.add(shell,partitions)
+function wall([x,z,w,d],color,parent){
+ box(x,1.42,z,w,2.84,d,color,parent)
+ finish(box(x,.11,z,w+.002,.22,d+.002,steel,parent),'base')
 }
+for(const x of [-W/2-.05,1.5*W+.05])wall([x,cz,.1,L+R.hall],0xe7e8e5,shell)
+wall([cx,end+.05,2*W,.1],0xdde5f4,shell)
+finish(box(cx,.43,end-.002,2*W,.42,.004,0x465da0,shell),'hall')
+box(cx,.72,end-.002,2*W,.045,.004,0xf4b43c,shell)
+wall(divider,0xe7e8e5,partitions)
+for(const [i,{x,piers,leaf}] of entries.entries()){
+ const {accent,light}=palettes[i]
+ wall([x,-front-.05,W,.1],light,shell)
+ box(x,1.65,-2.98,2.3,1.7,.06,steel,shell)
+ for(let k=-1;k<=1;k++)for(const y of [1.25,2.05])
+  box(x+k*.75,y,-2.94,.71,.75,.035,0xbbe2eb,shell)
+ for(const s of [-1,1])for(let k=0;k<6;k++)
+  box(x+s*(1.12+k*.08),1.46,-2.83+.05*(k%2),.1,2.45,.12,k%2?accent:light,shell)
+ for(const pier of piers){
+  wall(pier,0xfff5df,partitions)
+  const [px,pz,pw,pd]=pier
+  finish(box(px,.38,pz,pw,.75,pd+.006,light,partitions),'panel')
+  finish(box(x+Math.sign(px-x)*(R.door/2+.065),1.09,front,.13,2.18,.16,accent,partitions),'jamb')
+ }
+ box(x,2.49,front,R.door,.70,.14,0xfff5df,shell)
+ box(x,2.15,front,R.door,.12,.16,accent,shell)
+ const [lx,lz,lw,ld]=leaf
+ finish(box(lx,1.035,lz,lw,2.07,ld,accent,partitions),'door')
+ box(lx,1.47,lz,lw+.006,.68,.74,light,partitions)
+ box(lx,.95,lz-.38,.15,.045,.15,steel,partitions)
+}
+function furnish(offset,palette){
+ const {accent,light,fabric}=palette
+ const group=new T.Group()
+ group.position.x=offset
+ scene.add(group)
+ function localBox(x,y,z,w,h,d,c){return box(x,y,z,w,h,d,c,group)}
+ function localSolid(x,z,w,h,d,c){return solid(offset+x,z,w,h,d,c)}
+ for(const s of [-1,1])for(const z of R.rows){
+  const x=s*R.deskX,linen=(s*z>0)?fabric:accent
+  // Loft bed, guard, linen and a ladder.
+  for(const u of [-1,1])for(const v of [-1,1])
+   localSolid(x+.39*u,z+1.02*v,.05,2.05,.05,steel)
+  localBox(x,1.59,z,.84,.11,2.09,steel)
+  localBox(x,1.7,z,.81,.14,2.02,white)
+  localBox(x,1.8,z+.23,.8,.1,1.52,linen)
+  localBox(x,1.86,z-.39,.81,.055,.28,0x9abcd0)
+  localBox(x,1.83,z-.79,.61,.13,.32,white)
+  for(const h of [1.85,2.02])localBox(x-s*.39,h,z-.23,.038,.035,1.58,steel)
+  for(const a of [.57,.96])localSolid(x-s*.42,z+a,.035,1.68,.035,steel)
+  for(let i=1;i<=6;i++)localBox(x-s*.42,.25*i,z+.765,.038,.032,.4,steel)
+  localSolid(x,z+.78,.75,1.52,.46,wood)
+  localBox(x-s*.38,.79,z+.78,.03,1.38,.4,light)
+  localBox(x-s*.4,.82,z+.67,.025,.18,.025,steel)
+  localSolid(x+s*.05,z-.2,.65,.76,1.42,accent)
+  localBox(x,.77,z-.2,.74,.06,1.5,wood)
+  localBox(x+s*.2,1.06,z-.28,.04,.42,.67,dark)
+  localBox(x+s*.175,1.06,z-.28,.01,.36,.6,0x7192a5)
+  localBox(x-s*.17,.81,z-.22,.15,.02,.44,dark)
+  for(let i=0;i<5;i++)localBox(x,.94,z-.91+i*.05,.21,.27+.08*(i%2),.046,[teal,white,0xbc6245][i%3])
+  const q=s*(offset===0 && s>0 && z<0 ? .53 : .74)
+  // Seat underside is 42.5 cm high, above the entire robot.
+  for(const [lx,lz,w,d] of chairLegs(q,z))localSolid(lx,lz,w,.44,d,steel)
+  localBox(q,.46,z,.42,.07,.46,s>0?fabric:accent)
+  localBox(q-s*.19,.7,z,.05,.45,.46,dark)
+ }
+ }
+rooms.forEach((x,i)=>furnish(x,palettes[i]))
 function carton(x,z,w,h,d,label){
  solid(x,z,w,h,d,0xb47a43)
  box(x,h+.003,z,.065,.006,d,0xddae70)
@@ -116,28 +158,8 @@ function carton(x,z,w,h,d,label){
 carton(-.49,-1.04,.56,.68,.62,false)
 carton(R.targetX,R.targetZ,.52,.39,.38,true)
 solid(R.targetX,R.targetZ+.38,.54,.026,.32,0x72797e)
-const car=new T.Group();scene.add(car)
-box(0,.07,0,R.carWidth-.06,.045,R.carLength,0xe96726,car)
-box(0,.1,0,.135,.021,.19,dark,car)
-box(0,.117,.02,.122,.012,.13,teal,car)
-box(0,.128,.02,.058,.015,.065,steel,car)
-box(0,.14,-.096,.04,.086,.035,dark,car)
-box(0,R.cameraHeight,-.11,.1,.05,.036,dark,car)
-const cylinder=new T.CylinderGeometry(1,1,1,16)
-function wheel(x,y,z,r,h,c){
- const m=mesh(car,cylinder,c,x,y,z);m.scale.set(r,h,r);m.rotation.z=Math.PI/2;return m
-}
-for(let s of [-1,1])for(let b of [-1,1]){
- const x=s*(R.carWidth/2-.02),z=b*(R.carLength/2-.044)
- wheel(x,.043,z,.036,.036,dark);wheel(x+s*.018,.043,z,.021,.006,0xffb348)
- for(let i=0;i<8;i++){
-  const a=i*Math.PI/4
-  const roller=wheel(x,.043+.035*Math.cos(a),z+.035*Math.sin(a),.008,.042,0x303336)
-  roller.rotateOnWorldAxis(new T.Vector3(0,Math.cos(a),Math.sin(a)),s*b*.53)
- }
-}
-const lens=wheel(0,R.cameraHeight,-.134,.018,.014,0x448db1);lens.rotation.set(Math.PI/2,0,0)
-eye.setViewOffset(640,480,320-R.principalX,0,640,480)
+const car=vehicle();scene.add(car)
+eye.setViewOffset(iw,ih,iw/2-R.principalX,0,iw,ih)
 eye.position.set(0,R.cameraHeight,-R.carLength/2-R.cameraAheadOfNose);eye.rotation.x=-R.pitch;car.add(eye)
 let mode=0, angle, tilt, distance, drag, dirty=true
 let state={},held=false,pending=null,epoch=0,stamp=0,frameTime=0
@@ -156,8 +178,8 @@ function view(n){
  $('feed').textContent=n===2?'01 Room overview':'01 Robot camera'
 }
 function reset(){
- stop();car.position.set(0,0,R.start);car.rotation.y=0
- angle=.57;tilt=.88;distance=10.8;view(0)
+ stop();car.position.set(0,0,R.start);car.rotation.y=R.startYaw
+ angle=.20;tilt=1.08;distance=15.5;view(0)
 }
 buttons.forEach((b,i)=>b.onclick=()=>view(i))
 $('reset').onclick=reset;$('stop').onclick=stop
@@ -171,17 +193,29 @@ for(const dir of ['l','r'])$(dir).onclick=()=>{
  if(!held&&state.seq)pending={op:'turn',id:state.id,dir}
 }
 window.onkeydown=e=>{
- if(e.target.matches('input,textarea'))return
+ if(!auto&&e.target.matches('input,textarea,select'))return
  if(e.code==='Space'){e.preventDefault();stop()}
- if(e.code==='KeyH'&&!e.repeat)hold()
+ if(e.code==='KeyH'&&!e.repeat&&!e.target.closest('dialog'))hold()
 }
 window.onkeyup=e=>{if(e.code==='KeyH'&&!e.target.matches('input,textarea'))stop()}
-window.onblur=stop
+function pauseAgent(){
+ epoch++;held=false;pending=null;state={};stamp=0;dirty=true
+ startAgent={pauseAgent:true}
+}
+window.onblur=()=>{if(!auto&&!startAgent&&!task.disabled)stop()}
+document.addEventListener('visibilitychange',()=>{
+ if(!document.hidden)return
+ if(startAgent?.startAgent)return
+ if((auto||task.disabled)&&!pending)pauseAgent()
+ else stop()
+ // A hidden renderer cannot guarantee fresh camera frames.
+ if(sensor.width)navigator.sendBeacon('/step',JSON.stringify({session,...(startAgent||{cmd:{op:'stop'}}),jpg:sensor.toDataURL('image/jpeg',.85).split(',')[1]}))
+})
 window.onresize=()=>{dirty=true}
 function select(e){
  if(held||!state.seq)return
- const r=e.currentTarget.getBoundingClientRect(),scale=Math.min(r.width/640,r.height/480)
- const p=[320+(e.clientX-r.left-r.width/2)/scale,240+(e.clientY-r.top-r.height/2)/scale]
+ const r=e.currentTarget.getBoundingClientRect(),scale=Math.min(r.width/iw,r.height/ih)
+ const p=[iw/2+(e.clientX-r.left-r.width/2)/scale,ih/2+(e.clientY-r.top-r.height/2)/scale]
  pending={op:'target',seq:state.seq,p}
 }
 mini.onclick=e=>{if(mode===2)view(0);else select(e)}
@@ -196,7 +230,7 @@ main.onpointerup=()=>{drag=null}
 main.onpointercancel=()=>{drag=null}
 main.onwheel=e=>{
  if(mode===2)return
- e.preventDefault();distance=T.MathUtils.clamp(distance*Math.exp(e.deltaY*.001),3,17);dirty=true
+ e.preventDefault();distance=T.MathUtils.clamp(distance*Math.exp(e.deltaY*.001),3,28);dirty=true
 }
 // Only the physical plant reads world coordinates. No feedback of pose or
 // collision geometry to the controller. Wheel gains are uncalibrated.
@@ -212,19 +246,15 @@ function render(cam,w,h){
  const onboard=cam===eye
  const aspect=w/h
  cam.aspect=aspect
- if(onboard)cam.fov=2*Math.atan(240/R.focal*Math.max(1,4/3/aspect))*180/Math.PI
- else{
+ if(!onboard){
   const a=mode===1?0:angle,b=mode===1?1.5707:tilt
   const d=distance*Math.max(1,1.07/aspect)
-  cam.position.set(d*Math.sin(a)*Math.cos(b),.7+d*Math.sin(b),d*Math.cos(a)*Math.cos(b))
-  cam.lookAt(0,.7,0)
+  cam.position.set(cx+d*Math.sin(a)*Math.cos(b),.7+d*Math.sin(b),cz+d*Math.cos(a)*Math.cos(b))
+  cam.lookAt(cx,.7,cz)
  }
  cam.updateProjectionMatrix()
- walls[0].visible=onboard||cam.position.x>-W/2
- walls[1].visible=onboard||cam.position.x<W/2
- walls[2].visible=onboard||cam.position.z>-L/2
- walls[3].visible=onboard||cam.position.z<L/2
-
+ shell.visible=onboard
+ partitions.scale.y=onboard?1:.13
  renderer.setViewport(0,0,w,h)
  renderer.render(scene,cam)
 }
@@ -232,21 +262,21 @@ function frame(){
  const w=main.clientWidth,h=main.clientHeight
  if(main.width!==w||main.height!==h){
   main.width=w;main.height=h
-  renderer.setSize(Math.max(w,640),Math.max(h,480),false)
+  renderer.setSize(Math.max(w,iw),Math.max(h,ih),false)
  }
- render(eye,640,480);cameraCtx.drawImage(renderer.domElement,0,480-renderer.domElement.height)
+ render(eye,iw,ih);cameraCtx.drawImage(renderer.domElement,0,ih-renderer.domElement.height)
  raw.drawImage(camera,0,0)
- render(overview,mode===2?640:w,mode===2?480:h)
+ render(overview,mode===2?iw:w,mode===2?ih:h)
  if(mode===2){
-  ctx.drawImage(renderer.domElement,0,480-renderer.domElement.height)
-  const scale=Math.min(w/640,h/480)
+  ctx.drawImage(renderer.domElement,0,ih-renderer.domElement.height)
+  const scale=Math.min(w/iw,h/ih)
   screen.fillStyle='#172d30';screen.fillRect(0,0,w,h)
-  screen.drawImage(camera,w/2-320*scale,h/2-240*scale,640*scale,480*scale)
+  screen.drawImage(camera,w/2-iw/2*scale,h/2-ih/2*scale,iw*scale,ih*scale)
  }else{
   screen.drawImage(renderer.domElement,0,h-renderer.domElement.height);ctx.drawImage(camera,0,0)
  }
  const {x,z}=car.position
- $('pose').textContent=x.toFixed(2)+' m / '+(R.start-z).toFixed(2)+' m / '+Math.round(-car.rotation.y*180/Math.PI)%360+' deg'
+ $('pose').textContent=(-x).toFixed(2)+' m / '+(z-R.start).toFixed(2)+' m / '+Math.round((R.startYaw-car.rotation.y)*180/Math.PI)%360+' deg'
  dirty=false
 }
 $('save').onclick=()=>{
@@ -255,15 +285,149 @@ $('save').onclick=()=>{
 let startAgent=null,auto=false
 const task=$('task'),key=$('key'),run=$('run')
 $('cancel').onclick=stop
-run.onclick=()=>{
- if(!task.value.trim()){task.focus();return}
- if(!$('auth').hidden&&!key.value.trim()){key.focus();return}
- stop()
- startAgent={startAgent:true,task:task.value.trim(),key:key.value.trim()}
- clips.length=0;$('replay')?.remove()
- run.disabled=true;run.textContent='Preparing...'
- run.blur()
+const pauseButton=$('pause')
+pauseButton.onclick=()=>{
+ if(state.agent?.phase==='Paused')startAgent={resumeAgent:true}
+ else pauseAgent()
+ pauseButton.disabled=true
 }
+const executor=$('executor'),expert=$('expert'),scanFirst=$('scanFirst'),plan=$('plan'),local=$('local')
+const views=$('views'),gallery=$('gallery')
+const scanFormat=$('scanFormat'),panDialog=$('panDialog'),panorama=$('panorama')
+const openPanorama=$('openPanorama'),detail=$('panDetail')
+scanFormat.onchange=()=>{
+ $('scanHint').textContent={
+  auto:'The expert gets full frames. The navigator gets a numbered grid.',
+  panorama:'One continuous view with the starting direction at the center.',
+  frames:'Both models get separate images in clockwise order.'
+ }[scanFormat.value]
+}
+scanFormat.onchange()
+
+// Keep the stitched image separate from the live sensor and floor selection.
+// The source wraps at the rear. Display orientation is relative to this scan.
+let fraction=.5,stripWidth=1,panDrag=null
+function lookAtFraction(value){
+ fraction=((value%1)+1)%1
+ if(!panDialog.open||!panorama.naturalWidth)return
+ const scale=Math.min(devicePixelRatio,2)
+ const w=Math.round(detail.clientWidth*scale),h=Math.round(detail.clientHeight*scale)
+ if(!w||!h)return
+ if(detail.width!==w)detail.width=w
+ if(detail.height!==h)detail.height=h
+ const ctx=detail.getContext('2d')
+ // Draw adjacent copies on pixel boundaries so drags can cross the rear seam.
+ const size=Math.max(2*w,Math.round(h*panorama.naturalWidth/panorama.naturalHeight))
+ const height=Math.round(size*panorama.naturalHeight/panorama.naturalWidth)
+ stripWidth=size/scale
+ const origin=Math.round(w/2-fraction*size)
+ for(const x of [origin-size,origin,origin+size]){
+  if(x<w&&x+size>0)ctx.drawImage(panorama,x,Math.round((h-height)/2),size,height)
+ }
+ $('panMarker').style.left='calc('+fraction*100+'% - 1px)'
+ detail.setAttribute('aria-valuenow',Math.round((fraction+.5)*360)%360)
+}
+new ResizeObserver(()=>lookAtFraction(fraction)).observe(detail)
+function clearSweep(){
+ views.replaceChildren();$('sweep').hidden=true
+ if(gallery.open)gallery.close()
+ if(panDialog.open)panDialog.close()
+ openPanorama.hidden=true
+ openPanorama.querySelector('img').removeAttribute('src')
+ panorama.removeAttribute('src')
+ $('savePanorama').removeAttribute('href')
+}
+function addPanorama(jpg){
+ const src='data:image/jpeg;base64,'+jpg
+ panorama.src=src
+ openPanorama.querySelector('img').src=src
+ $('savePanorama').href=src
+ $('sweep').hidden=openPanorama.hidden=false
+}
+openPanorama.onclick=()=>{
+ panDialog.showModal()
+ detail.focus({preventScroll:true})
+ lookAtFraction(.5)
+}
+panorama.onload=()=>lookAtFraction(fraction)
+$('panClose').onclick=()=>panDialog.close()
+$('panStop').onclick=()=>{stop();panDialog.close()}
+$('panStrip').onpointerdown=e=>{
+ const rect=e.currentTarget.getBoundingClientRect()
+ lookAtFraction((e.clientX-rect.left)/rect.width)
+ detail.focus({preventScroll:true})
+}
+detail.onpointerdown=e=>{
+ if(!e.isPrimary||e.button!==0)return
+ detail.setPointerCapture(e.pointerId)
+ panDrag={id:e.pointerId,x:e.clientX,start:fraction}
+}
+detail.onpointermove=e=>{
+ if(panDrag?.id===e.pointerId)lookAtFraction(panDrag.start+(panDrag.x-e.clientX)/stripWidth)
+}
+detail.onlostpointercapture=()=>{panDrag=null}
+detail.onkeydown=e=>{
+ if(e.key==='Home')lookAtFraction(.5)
+ else if(e.key==='ArrowLeft'||e.key==='ArrowRight')lookAtFraction(fraction+(e.key==='ArrowLeft'?-1:1)/36)
+ else return
+ e.preventDefault()
+}
+let expertReady=null,selected=0
+function showView(i){
+ const images=views.querySelectorAll('img')
+ if(!images.length)return
+ selected=(i+images.length)%images.length
+ gallery.querySelector('img').src=images[selected].src
+ gallery.querySelector('span').textContent='View '+(selected+1)+' / '+images.length
+ if(!gallery.open)gallery.showModal()
+}
+$('prev').onclick=()=>showView(selected-1)
+$('next').onclick=()=>showView(selected+1)
+$('close').onclick=()=>gallery.close()
+function addSample({index,jpg}){
+ if(index===1)clearSweep()
+ const button=document.createElement('button'),img=new Image(),label=document.createElement('span')
+ img.src='data:image/jpeg;base64,'+jpg;img.alt='Clockwise view '+index
+ label.textContent=index;button.append(img,label)
+ button.onclick=()=>showView(index-1)
+ views.append(button);$('sweep').hidden=false
+ $('count').textContent=index+' captured'
+}
+function controls(busy){
+ scanFormat.disabled=$('travel').disabled=executor.disabled=task.disabled=run.disabled=scanFirst.disabled=local.disabled=key.disabled=busy
+ expert.disabled=busy||!expertReady
+ plan.disabled=busy||!expertReady
+}
+function billing(){
+ const planner=expertReady?'Plan only uses direct.luciferai.cc. ':'Set LUCIFERAI_API_KEY for expert planning. '
+ const runner=executor.selectedOptions[0].text
+ $('billing').textContent='Scan offline stays local. '+planner+
+  'Navigation sends the task and images to '+(expert.checked?'Astra once, then ':'')+runner+'. Cloud calls are billed. Check full turn clearance.'
+}
+let keyReady={}
+function keyField(){return executor.value==='official'?'deepseekKey':'infermeshKey'}
+function showKey(){
+ $('auth').hidden=!!keyReady[keyField()]
+ key.placeholder=executor.value==='official'?'DeepSeek API Key':'InferMesh API Key'
+ key.setAttribute('aria-label',key.placeholder)
+ if($('auth').hidden)key.value=''
+}
+expert.onchange=billing
+executor.onchange=()=>{key.value='';showKey();billing()}
+function launch(mode){
+ if(mode!=='scan'&&!task.value.trim()){task.focus();return}
+ if(mode==='navigate'&&!$('auth').hidden&&!key.value.trim()){key.focus();return}
+ stop()
+ startAgent={startAgent:true,mode,executor:executor.value,requireTravel:$('travel').checked,scanFirst:scanFirst.checked,scanFormat:scanFormat.value,expert:expert.checked}
+ if(mode!=='scan')startAgent.task=task.value
+ if(mode==='navigate')startAgent[keyField()]=key.value.trim()
+ clips.length=0;$('replay')?.remove()
+ clearSweep()
+ controls(true);run.textContent='Preparing...'
+}
+run.onclick=()=>launch('navigate')
+local.onclick=()=>launch('scan')
+plan.onclick=()=>launch('plan')
 async function step(){
  const version=epoch
  const cmd=pending||(auto?null:(held?{op:'hold',id:state.id,tick:state.seq}:null))
@@ -279,14 +443,24 @@ async function step(){
   if(version!==epoch)return
   state=next;stamp=performance.now()
   if(next.agent){
+   if(!next.agent.keyReady)throw Error('Restart sim.server --agent')
    $("pilot").hidden=false
    const {phase,lines,hold}=next.agent
+   const wasAuto=auto
    auto=phase!=="Waiting"&&phase!=="Finished"
-   $('auth').hidden=!next.agent.needsKey
-   if(!next.agent.needsKey)key.value=''
-   task.disabled=run.disabled=auto
+   keyReady=next.agent.keyReady;showKey()
+   if(expertReady!==next.agent.expertReady){
+    expertReady=next.agent.expertReady
+    expert.checked=expertReady
+    billing()
+   }
+   if(next.agent.sample)addSample(next.agent.sample)
+   if(next.agent.panorama)addPanorama(next.agent.panorama)
+   controls(auto)
+   pauseButton.disabled=!auto||phase==='Resuming'
+   pauseButton.textContent=phase==='Paused'?'Resume':'Pause'
    run.textContent=auto?phase:'Start navigation'
-   if(auto)held=hold
+   if(auto||wasAuto)held=hold
    recordCamera(phase)
    const log=$("journal"),text=lines.join("\n")
    if(log.textContent!==text){log.textContent=text;log.scrollTop=log.scrollHeight}
@@ -298,7 +472,10 @@ async function step(){
   }
   $('feedback').textContent='Inliers '+next.valid+' | Steps '+next.steps+' | Wheels '+next.wheels.join(' ')
  }catch(e){
-  stop();status.textContent=e.message
+  if(cmd?.op==='stop'&&!launch)stop()
+  else if((auto||task.disabled)&&!pending)pauseAgent()
+  else stop()
+  status.textContent=e.message
  }finally{busy=false}
 }
 let busy=false,errorUntil=0

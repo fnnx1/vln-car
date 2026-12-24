@@ -13,9 +13,7 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 from agent.prompts import ROOM as PROMPT, REVIEW, NO_PROGRESS, WAYPOINT, model_event, reminders
-from agent.runtime import (THINKING, FOLLOWUP_MAX_OUTPUT_TOKENS, FOLLOWUP_THINKING,
-                           RETRY_MAX_OUTPUT_TOKENS, RETRY_THINKING, cloud, encode,
-                           summarize, validate)
+from agent.runtime import cloud, encode, summarize, validate
 
 MAX_RETRIES = 3
 TURN_MS = {"min_ms": 300, "max_ms": 1800}
@@ -38,6 +36,8 @@ _TEXT_SYMBOLS = str.maketrans({
 })
 
 
+REPLY_GUIDES = json.loads(Path(__file__).with_name("reply_guides.json").read_text())
+CLEARANCE_DOUBTS = Path(__file__).with_name("clearance_doubts.txt").read_text().splitlines()
 SUMMARY_FIELDS = ("evidence", "alternative", "uncertainty", "next_check")
 
 
@@ -50,10 +50,12 @@ def check_summary(value):
 def normalize_reply_text(reply):
     for obj, fields in (
         (reply, ("observation", "task_model_update_reason")),
+        (reply.get("plan_update"), ("global_plan", "current_state", "remaining_plan")),
         (reply.get("plan"), ("global_plan", "current_state", "remaining_plan")),
         (reply.get("task_model"), TASK_MODEL_FIELDS),
         (reply.get("task_model_update"), TASK_MODEL_FIELDS),
         (reply.get("action"), ("message",)),
+        (reply.get("turn_clearance"), ("sides", "rear")),
         (reply.get("decision_summary"), SUMMARY_FIELDS),
     ):
         if isinstance(obj, dict):
@@ -63,38 +65,81 @@ def normalize_reply_text(reply):
                     obj[field] = unicodedata.normalize("NFKC", value).translate(_TEXT_SYMBOLS)
 
 
+def disputed_clearance(reply):
+    action, clearance = reply.get("action"), reply.get("turn_clearance")
+    if (not isinstance(action, dict) or action.get("type") not in ("rotate_left", "rotate_right", "scan_clockwise")
+            or not isinstance(clearance, dict)):
+        return False
+    for key in ("sides", "rear"):
+        claim = clearance.get(key)
+        if isinstance(claim, str) and any(word in claim.lower() for word in CLEARANCE_DOUBTS if word):
+            return True
+    return False
+
+
 def validate_model_reply(reply, ctx, task_model=None):
     """Validate action, plan, and initial or explicitly revised task interpretation."""
     if not isinstance(reply, dict):
         raise ValueError("response must be a JSON object")
-    allowed = {"decision_summary", "observation", "plan", "action", "reference_ids",
+    allowed = {"turn_clearance", "localized", "decision_summary", "observation", "plan", "plan_update", "action", "reference_ids",
                "task_model", "task_model_update", "task_model_update_reason"}
+    if "full_plan" in reply:
+        raise ValueError("Use plan, not full_plan")
     if set(reply) - allowed:
         raise ValueError("response contains unknown fields")
     normalize_reply_text(reply)
+    if disputed_clearance(reply):
+        raise ValueError("Turn clearance is in doubt. Stay stopped. Use request_analysis if available or ask_user.")
     observation = reply.get("observation")
-    if "observation" not in reply:
-        raise ValueError("Missing observation: describe visible evidence")
-    if not isinstance(observation, str):
-        raise ValueError("observation must be a string")
-    if not observation.strip():
-        raise ValueError("observation is empty")
-    if not observation.isascii():
-        raise ValueError("observation must be nonempty English ASCII text")
-    references = reply.get("reference_ids")
-    if references is not None and (
-            not isinstance(references, list) or any(type(i) is not int for i in references)):
-        raise ValueError("reference_ids must contain only integer image IDs")
+    initial = ctx.get("plan") is None
     action = validate(reply, ctx, percent=True)
+    if (initial or ctx.get("previously_uncertain") or "observation" in reply or action["type"] in
+            ("request_analysis", "finish", "rotate_left", "rotate_right", "scan_clockwise")):
+        if not isinstance(observation, str) or not observation.strip() or not observation.isascii():
+            raise ValueError("observation must be nonempty English ASCII text")
+    references = reply.get("reference_ids")
+    if "reference_ids" in reply and (
+            not isinstance(references, list) or len(references) > 3 or
+            any(type(i) is not int or not 1 <= i <= ctx["current_image_id"] for i in references)):
+        raise ValueError("reference_ids must contain up to three observed integer image IDs")
     if action.get("type") == "ask_user" and not action["message"].isascii():
         raise ValueError("ask_user.message must use English ASCII text")
-    route = reply.get("plan")
+    route = reply.get("plan", ctx.get("plan"))
+    if "plan_update" in reply:
+        patch = reply["plan_update"]
+        if initial or "plan" in reply or not isinstance(patch, dict) or not patch:
+            raise ValueError("Invalid plan_update or conflicting plan")
+        route = {**route, **patch}
     fields = ("global_plan", "current_state", "remaining_plan")
     if (not isinstance(route, dict) or set(route) != set(fields)
             or not all(isinstance(v, str) and v.strip() for v in route.values())):
         raise ValueError("plan must contain exactly three nonempty strings")
     if not all(v.isascii() for v in route.values()):
         raise ValueError("plan text must use English ASCII text")
+    state_supplied = "plan" in reply or "current_state" in reply.get("plan_update", {})
+    if (state_supplied or "localized" in reply) and type(reply.get("localized")) is not bool:
+        raise ValueError("Include top-level localized (true or false) with current_state. "
+                         "If unsure what you passed or which way you face, set false.")
+    if ctx.get("recovery_only") and action["type"] != "request_analysis" and reply.get("localized") is not False:
+        raise ValueError("Keep localized=false until a new view.")
+    if reply.get("localized") is False and action["type"] not in (
+            "rotate_left", "rotate_right", "scan_clockwise", "ask_user", "request_analysis"):
+        raise ValueError("Location uncertain. Keep localized=false. Rotate toward a known landmark "
+                         "if safe, otherwise stay stopped and request analysis or help.")
+    state_required = ctx.get("state_update_required") or ctx.get("previously_uncertain") or "localized" in reply
+    if action["type"] == "finish" or (state_required and action["type"] != "request_analysis"):
+        if not state_supplied:
+            raise ValueError("Explicitly supply plan_update.current_state or current_state in a complete plan")
+    if action["type"] == "finish" and route["remaining_plan"] != "None":
+        raise ValueError("Set remaining_plan to None at finish")
+    if action["type"] in ("rotate_left", "rotate_right", "scan_clockwise"):
+        clearance = reply.get("turn_clearance")
+        if (not isinstance(clearance, dict) or set(clearance) != {"sides", "rear"}
+                or not all(isinstance(v, str) and v.strip() and v.isascii() for v in clearance.values())):
+            raise ValueError("For rotation supply top-level turn_clearance with sides and rear evidence "
+                             "as two strings. If either is unknown, stay stopped, request analysis or ask for help.")
+    elif "turn_clearance" in reply:
+        raise ValueError("Omit turn_clearance unless rotating")
     if task_model is None:
         understanding = reply.get("task_model")
         if (not isinstance(understanding, dict) or set(understanding) != set(TASK_MODEL_FIELDS)
@@ -178,7 +223,7 @@ class Progress:
             self.steps += 1
 
         # Ignore the mostly uniform foreground floor. Allow small horizontal shifts.
-        view = frame.convert("RGB").resize((64, 48)).crop((0, 0, 64, 32))
+        view = frame.convert("RGB").resize((64, 36)).crop((0, 0, 64, 32))
         best, match = 12, None
         if turning and max(ImageStat.Stat(view).stddev) > 18:
             center = view.crop((8, 0, 56, 32))
@@ -212,6 +257,15 @@ def review_trigger(progress, image_id, last_review):
     return None
 
 
+def mission_prefix(task):
+    parts = [{"task": task}]
+    for name, label in (("camera", "Exterior and front camera"),
+                        ("top", "Top view and body offsets"),
+                        ("side", "Side view and ground blind area")):
+        parts.extend([{"vehicle_reference": label}, Path(__file__).with_name(f"vehicle_{name}.png")])
+    return parts
+
+
 class Mission:
     def __init__(self, key):
         self.key = key
@@ -224,6 +278,7 @@ class Mission:
         self.dialogue = []
         self.progress = Progress()
         self.previous = None
+        self.uncertain = False
         self.route = None
         self.task_model = None
         self.references = []
@@ -279,9 +334,7 @@ class Mission:
         failures = [e["motion_summary"] for e in self.events
                     if "motion_summary" in e and e["motion_summary"]["status"] != "REACHED"]
         ids = list(range(1, i + 1))
-        self.timeout_retried = False
         self.frames = self.images.copy()
-        self.retry = False
         self.ctx = dict(task=self.task, task_model=self.task_model, plan=self.route,
                         event=model_event(event), progress=progress, failure_memory=failures,
                         reference_ids=self.references,
@@ -297,10 +350,21 @@ class Mission:
             if reason:
                 self.last_review = i
                 self.ctx["route_review"] = reason
-                self.log("Thinking enabled automatically: " + reason)
+                self.log("Automatic review: " + reason)
             else:
                 self.ctx["capabilities"]["request_analysis"] = True
+        previous_type = (self.previous or {}).get("type")
+        rotated = previous_type in ("rotate_left", "rotate_right")
+        if self.uncertain:
+            self.ctx["previously_uncertain"] = True
+        self.ctx["state_update_required"] = i > 1 and (
+            "route_review" in self.ctx or self.uncertain or rotated or
+            self.events[-1].get("motion_summary", {}).get("status") in ("STALLED", "UNCONFIRMED"))
         notes = reminders(progress, event)
+        if previous_type == "move_to":
+            notes.append("Before claiming passage, cite the last ground-contact range vs forward travel since that image plus rear clearance, or a confirming side view. If unsure, locate yourself by a safe turn.")
+        elif rotated:
+            notes.append("Compare overlapping landmarks with the pre-turn view. Record any correction. If still uncertain, name the new evidence another safe turn would reveal.")
         if notes:
             self.ctx["reminders"] = notes
         self.log(f"#{i:02}  Stopped for observation: {model_event(event)}", context=self.ctx)
@@ -311,9 +375,9 @@ class Mission:
         if "analysis_question" in ctx:
             # Same view as the provisional decision. Only permissions and question change.
             return [{k: ctx[k] for k in ("current_image_id", "analysis_question",
-                    "capabilities", "validation_errors", "correction", "independent_review", "summary_required") if k in ctx}]
+                    "capabilities", "validation_errors", "correction", "independent_review", "summary_required", "state_update_required", "previously_uncertain", "recovery_only", "reply_guide") if k in ctx}]
         i = ctx["current_image_id"]
-        parts = [{"task": self.task}] if i == 1 else []
+        parts = mission_prefix(self.task) if i == 1 else []
         event = ctx["history"][-1]
         if "motion_summary" in event:
             source = event["motion_summary"]["source_image_id"]
@@ -329,42 +393,38 @@ class Mission:
         self.independent = reviewing and "independent_review" not in self.ctx
         if self.independent:
             # Reopen originals. self.frames contains marked copies after move_to.
-            parts = [{"task": self.task}]
+            parts = mission_prefix(self.task)
             for event in self.ctx["history"]:
                 parts.extend([event, self.folder/f"{event['image_id']:04}.png"])
             self.pending_parts = parts
             self.log("Independent review: original frames and motion only")
             payload = {"_independent": True, "_dialogue": [(parts, None)]}
-            self.future = self.pool.submit(cloud, self.key, payload, [], system=REVIEW,
-                                           thinking=FOLLOWUP_THINKING, reasoning_effort=None,
-                                           max_tokens=FOLLOWUP_MAX_OUTPUT_TOKENS)
+            self.future = self.pool.submit(cloud, self.key, payload, [], system=REVIEW)
             return
         self.ctx["summary_required"] = reviewing or self.task_model is None
-        if self.retry:
-            options = dict(thinking=RETRY_THINKING, reasoning_effort=None,
-                           max_tokens=RETRY_MAX_OUTPUT_TOKENS)
-        elif "analysis_question" in self.ctx or "route_review" in self.ctx:
-            options = dict(thinking=THINKING, reasoning_effort=None)
-        elif self.task_model is None:
-            options = {}  # Initial task understanding uses the larger low-effort budget.
-        else:
-            options = dict(thinking=FOLLOWUP_THINKING, reasoning_effort=None,
-                           max_tokens=FOLLOWUP_MAX_OUTPUT_TOKENS)
+        guide = ("initial" if self.task_model is None else "review" if reviewing else
+                 "reassess" if self.ctx.get("state_update_required") else "routine")
+        self.ctx["reply_guide"] = REPLY_GUIDES[guide]
+        caps = self.ctx.get("capabilities", {})
+        if caps and caps.keys() <= {"request_analysis", "ask_user"}:
+            self.ctx["reply_guide"] = dict(REPLY_GUIDES[guide], instruction=(
+                "Stay stopped. Request analysis if available or ask for help. Omit turn_clearance."))
+        elif self.ctx.get("recovery_only"):
+            self.ctx["reply_guide"] = dict(REPLY_GUIDES[guide], recovery=REPLY_GUIDES["recovery"])
         self.pending_parts = self.turn_parts()
         payload = dict(self.ctx, _dialogue=[*self.dialogue, (self.pending_parts, None)])
         self.future = self.pool.submit(cloud, self.key, payload, self.frames.copy(),
-                                       system=PROMPT, **options)
+                                       system=PROMPT)
 
     def retry_response(self, error, call):
         errors = [*self.ctx.get("validation_errors", []), error]
         self.log(f"Response validation failed: {error}", validation_errors=errors, **call)
         if len(errors) > MAX_RETRIES:
             return self.end("Stopped: response retry limit reached. No action executed.")
-        self.retry = True
         self.ctx = dict(self.ctx, validation_errors=errors, correction=(
             "The robot remains stopped. Fix all listed errors together. Return one complete "
-            "JSON object with observation (nonempty ASCII English), plan (global_plan, "
-            "current_state, remaining_plan as strings) and one authorized action object. "
+            "JSON object with one authorized action. Initially include observation and plan (global_plan, "
+            "current_state, remaining_plan as strings). Later follow state_update_required and summary_required. "
             + ("Include task_model with these nonempty string fields: "
                + ", ".join(TASK_MODEL_FIELDS) if self.task_model is None
                else "Preserve the existing task_model without re-emitting it.")))
@@ -402,17 +462,12 @@ class Mission:
                         elapsed_ms=round((now-self.started)*1000),
                         finish_reason=choice.get("finish_reason"))
             if self.independent:
-                call.update(images=len(self.ctx["history"]), review="Independent assessment")
+                call.update(images=len(self.ctx["history"]) + 1, review="Independent assessment")
             self.calls.append(call)
             (self.folder/"usage.json").write_text(encode(summarize(self.calls)))
             if not self.independent and call["finish_reason"] == "timeout":
                 self.log("Model request timed out while stopped", **call)
-                if self.timeout_retried:
-                    return self.end("Stopped: model timed out again. No action executed.")
-                self.timeout_retried = True
-                self.retry = True
-                self.log("Staying stopped. Retrying once without thinking on the same view.")
-                return self.request()
+                return self.end("Stopped: network timeout. No action executed.")
             if self.independent:
                 try:
                     assessment = json.loads(choice["message"].get("content") or "")
@@ -424,24 +479,33 @@ class Mission:
                 self.log("Independent review: " + (encode(assessment) if assessment else
                          "invalid report discarded"), independent_review=assessment, **call)
                 return self.request()
+            reply = None
             try:
                 reply = json.loads(choice["message"].get("content") or "")
                 a, route, task_model = validate_model_reply(reply, self.ctx, self.task_model)
             except json.JSONDecodeError as exc:
                 return self.retry_response(f"Invalid JSON at character {exc.pos}: {exc.msg}", call)
             except (ValueError, TypeError, KeyError) as exc:
+                if isinstance(reply, dict) and reply.get("localized") is False:
+                    caps = {k: v for k, v in self.ctx["capabilities"].items()
+                            if k not in ("move_to", "finish", "observe")}
+                    self.ctx = dict(self.ctx, recovery_only=True, capabilities=caps)
+                if isinstance(reply, dict) and disputed_clearance(reply):
+                    caps = {k: v for k, v in self.ctx["capabilities"].items()
+                            if k in ("request_analysis", "ask_user")}
+                    self.ctx = dict(self.ctx, capabilities=caps)
                 return self.retry_response(str(exc), call)
             self.dialogue.append((self.pending_parts, reply))
             if a["type"] == "request_analysis":
-                # Keep the fast pass provisional. Only the final decision commits memory.
+                # Keep the analysis request provisional. Only the final decision commits memory.
                 self.last_review = self.ctx["current_image_id"]
                 caps = self.ctx["capabilities"].copy()
                 del caps["request_analysis"]
-                self.retry = False
-                self.ctx = dict(self.ctx, capabilities=caps, analysis_question=reply["observation"])
+                self.ctx = dict(self.ctx, capabilities=caps, analysis_question=reply["observation"],
+                                state_update_required=True)
                 self.ctx.pop("validation_errors", None)
                 self.ctx.pop("correction", None)
-                self.log("Thinking enabled: " + reply["observation"], reply=reply, **call)
+                self.log("Review requested: " + reply["observation"], reply=reply, **call)
                 return self.request()
             if self.task_model is None:
                 self.log("Task understanding: " + encode(task_model))
@@ -449,9 +513,8 @@ class Mission:
                 self.log("Task understanding updated: " + str(reply.get("task_model_update_reason", "")),
                          update=reply.get("task_model_update"))
             self.task_model = task_model
-            self.retry = False
             self.ctx = {k: v for k, v in self.ctx.items() if k not in ("validation_errors", "correction")}
-            self.log(f"{reply['observation']} | {call['elapsed_ms']} ms | {summarize([call])['total_tokens']} tokens",
+            self.log(f"{reply.get('observation', 'Action')} | {call['elapsed_ms']} ms | {summarize([call])['total_tokens']} tokens",
                      reply=reply, **call)
             if "decision_summary" in reply:
                 self.log("Decision summary: " + encode(reply["decision_summary"]))
@@ -459,8 +522,8 @@ class Mission:
                 self.log("Route: " + route["global_plan"])
             refs = reply.get("reference_ids")
             if isinstance(refs, list):
-                self.references = sorted({j for j in refs[:3] if type(j) is int
-                                          and j != 1 and j in self.ctx["image_ids"]})
+                self.references = refs.copy()
+            self.uncertain = reply.get("localized") is False
             self.route = route
             self.log("State: " + route["current_state"])
             self.log("Remaining: " + route["remaining_plan"])

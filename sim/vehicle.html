@@ -1,0 +1,30 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<title>Vehicle reference</title>
+<style>body{margin:0;background:#eef2f5}canvas{display:block;width:min(100%,640px)}a{display:inline-block;padding:16px;color:#125863;font:16px system-ui}</style>
+<script type="module">
+import * as T from './node_modules/three/build/three.module.js'
+import {vehicle} from './vehicle.js'
+const renderer=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true})
+renderer.setSize(1280,880,false)
+renderer.setClearColor(0xeef2f5)
+renderer.shadowMap.enabled=true
+renderer.shadowMap.type=T.PCFSoftShadowMap
+const scene=new T.Scene(),cam=new T.OrthographicCamera(-.215,.215,.1478,-.1478,.01,5)
+cam.position.set(.52,.49,-.7)
+cam.lookAt(0,.087,0)
+const key=new T.DirectionalLight(0xfff3df,2.3)
+key.position.set(.36,.7,-.38)
+key.castShadow=true
+Object.assign(key.shadow.camera,{left:-.35,right:.35,top:.35,bottom:-.35,near:.01,far:2})
+key.shadow.mapSize.set(1024,1024)
+key.shadow.normalBias=.001
+const floor=new T.Mesh(new T.PlaneGeometry(3,3),new T.ShadowMaterial({opacity:.14}))
+floor.rotation.x=-Math.PI/2;floor.receiveShadow=true
+scene.add(vehicle(),key,new T.HemisphereLight(0xffffff,0xdbeaf7,1.6),floor)
+renderer.render(scene,cam)
+const link=document.createElement('a')
+link.textContent='Save vehicle screenshot'
+link.download='vehicle.png'
+link.href=renderer.domElement.toDataURL()
+document.body.append(renderer.domElement,link)
+</script></html>

@@ -1,4 +1,4 @@
-"""DeepSeek Flash usage. Unknown counters stay null, including in totals."""
+"""InferMesh usage. Unknown counters stay null, including in totals."""
 FIELDS = ("prompt_tokens", "completion_tokens", "prompt_cache_hit_tokens",
           "prompt_cache_miss_tokens")
 
@@ -16,9 +16,6 @@ def summarize(calls):
     if None not in (hit, miss):
         if hit + miss:
             totals["cache_hit_percent"] = round(100 * hit / (hit + miss), 4)
-        if output is not None:
-            # USD per million tokens, https://api-docs.deepseek.com/quick_start/pricing/
-            nano_usd = 3 * hit + 150 * miss + 600 * output
-            totals["estimated_usd_range"] = [nano_usd / 1e9, 2 * nano_usd / 1e9]
+    # InferMesh billing is provider-specific. Do not apply direct API rates.
     return dict(totals, calls=len(calls), images=sum(c["images"] for c in calls),
                 elapsed_ms=round(sum(c["elapsed_ms"] for c in calls), 2))

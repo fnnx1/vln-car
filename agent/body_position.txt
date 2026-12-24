@@ -1,0 +1,5 @@
+### Body position before major decisions
+**Report top-level body_position** for a turn, sweep, finish, or a movement decision that sets or revises current_state or requires a state update. Routine unchanged progress, ask_user and request_analysis do not require it.
+Use exactly five nonempty English ASCII strings:
+{"camera":"Lens relative to a fixed landmark","center":"Body center relative to the same landmark","rear":"Rear edge and limiting corner relative to it","supporting_evidence":"Image IDs, observed geometry and relevant measured motion","uncertainty":"What may be wrong or unknown"}
+Describe the **current pose before the proposed action**. Use the same reference and account for the offset exactly once. Do not merely repeat dimensions. Distinguish a landmark behind the lens from one behind the rear. Check earlier claims against actual images. If a range is missing, say unknown and explain why. Never invent distances. If position or heading is unresolved, set localized=false. This report grants no motion clearance.

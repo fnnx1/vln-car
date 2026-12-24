@@ -1,4 +1,6 @@
 {
+  "imageWidth": 640,
+  "imageHeight": 360,
   "cameraHeight": 0.166,
   "pitch": 0.0865,
   "focal": 320,

@@ -13,11 +13,21 @@ extern "C" {
     ) -> i32;
     fn upright(jpg: *const u8, n: i32, dst: *mut u8, cap: i32) -> i32;
 }
+// The fixed tracker indexes a bottom-aligned 640x480 coordinate space.
+// Only the public camera coordinates use the unpadded image height.
+static TOP: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+fn top() -> f64 {
+    TOP.get().copied().unwrap_or(0.)
+}
+
 // Project a virtual calibration tile using only fixed camera intrinsics and mount.
 #[cfg(not(target_arch = "arm"))]
 pub fn init_room() {
     let c: Value = serde_json::from_str(include_str!("../../sim/camera.json")).unwrap();
     let f = |k: &str| c[k].as_f64().unwrap();
+    let height = f("imageHeight");
+    assert_eq!((f("imageWidth"), height), (640., 360.));
+    TOP.set(480. - height).unwrap();
     let (s, cos) = f("pitch").sin_cos();
     let h = f("cameraHeight");
     let sample = |x: f64, y: f64| {
@@ -25,7 +35,7 @@ pub fn init_room() {
         let scale = f("focal") / (d * cos + h * s);
         [
             (f("principalX") + x * scale) as f32,
-            (240. + (h * cos - d * s) * scale) as f32,
+            (top() + height / 2. + (h * cos - d * s) * scale) as f32,
         ]
     };
     let pts = [
@@ -38,7 +48,7 @@ pub fn init_room() {
         unsafe { init_ground(pts.as_ptr().cast(), 50., 50., 50., 0.) },
         0
     );
-    let [x, y] = target([320., 336.]).unwrap();
+    let [x, y] = target([320., 276.]).unwrap();
     assert!(x.abs() < 0.01 && (y - 43.11).abs() < 0.05);
 }
 
@@ -67,13 +77,14 @@ fn project([x, y]: Pos, inverse: bool) -> (Pos, f64) {
     (p, z)
 }
 pub fn pixel(p: Pos) -> Pos {
-    project(p, true).0
+    let [x, y] = project(p, true).0;
+    [x, y - top()]
 }
 pub fn target(p: Pos) -> Result<Pos, &'static str> {
-    if !(0.0..640.).contains(&p[0]) || !(0.0..480.).contains(&p[1]) {
+    if !(0.0..640.).contains(&p[0]) || !(0.0..480. - top()).contains(&p[1]) {
         return Err("Select a floor point inside the image");
     }
-    let (q, z) = project(p, false);
+    let (q, z) = project([p[0], p[1] + top()], false);
     if z * project([305., 411.], false).1 <= 0.
         || !(30.0..=100.).contains(&q[1])
         || q[0].hypot(q[1]) > 120.
@@ -88,8 +99,16 @@ pub fn guide() -> Value {
 }
 pub fn image(jpg: &[u8]) -> Vec<u8> {
     let mut buf = vec![0; 320 * 240];
+    let mut decoder = decode as unsafe extern "C" fn(*const u8, i32, *mut u8) -> i32;
+    #[cfg(not(target_arch = "arm"))]
+    if top() != 0. {
+        extern "C" {
+            fn decode_room(jpg: *const u8, n: i32, dst: *mut u8) -> i32;
+        }
+        decoder = decode_room;
+    }
     assert_eq!(
-        unsafe { decode(jpg.as_ptr(), jpg.len() as i32, buf.as_mut_ptr()) },
+        unsafe { decoder(jpg.as_ptr(), jpg.len() as i32, buf.as_mut_ptr()) },
         0
     );
     buf
