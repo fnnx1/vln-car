@@ -72,7 +72,8 @@
 - 每次只选一个主要类型，严格使用下表对应的图标。图标后和英文冒号后各留一个半角空格。不要按主题自行换图标，例如修复使用 🐞，功能使用 ✨。
 - 本仓库要求填写 scope，优先用小写模块名，如 `agent`、`sim`、`vision` 或 `repo`。跨多个独立模块可用 `*`。
 - subject 用英文祈使句，以小写动词原形开头，末尾不加句号。仅 subject 限 **20 个字符**，含空格，不计图标、类型、范围及分隔符。以插件默认 `MaxSubjectCharacters=20` 和实现中的 JavaScript `value.length` 为准。
-- body 和 footer 可省略。非空段落之间空一行。较长的动机、原有行为和改动细节放入英文正文。破坏性变更在页脚以 `BREAKING CHANGE: ` 开头，关联关闭的问题可写 `Closes #123`。
+- body 按实际需要撰写。摘要已能说明改动时可省略正文。需要补充时可用英文段落或 `- ` 分点，按需简述或详细说明动机、行为变化、实现细节和验证结果。正文不受摘要的 20 字符限制。
+- footer 可省略。标题、正文和页脚之间各空一行，跳过空项。破坏性变更在页脚以 `BREAKING CHANGE: ` 开头，关联关闭的问题可写 `Closes #123`。
 - 提交前核对类型与图标、范围、摘要长度和暂存内容。示例为 `✨ feat(agent): resume navigation`、`🐞 fix(sim): pause on link loss`、`📃 docs(repo): define commit rules`。
 
 | 图标 | 类型 | 用途 |
