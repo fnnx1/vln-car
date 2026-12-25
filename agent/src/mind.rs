@@ -4,6 +4,7 @@ use crate::{
         Part::{Photo, Text, Vehicle},
         Turn,
     },
+    evidence,
     protocol::*,
 };
 use anyhow::{ensure, Result};
@@ -78,7 +79,6 @@ struct Progress {
     observed_travel: bool,
     refresh: u32,
     stalls: u32,
-    steps: u32,
     last: String,
     views: VecDeque<(u64, RgbImage)>,
 }
@@ -93,16 +93,13 @@ impl Progress {
         self.refresh = if k == "observe" { self.refresh + 1 } else { 0 };
         if k == "move_to" {
             self.moves += 1;
-            self.steps = 0;
-            self.last = event.into();
+            self.last = evidence::event(event).into();
             self.views.clear();
             self.stalls = if event.starts_with("Insufficient cumulative progress") {
                 self.stalls + 1
             } else {
                 0
             }
-        } else if i > 1 {
-            self.steps += 1
         }
         let mut revisit = vec![];
         let mut best = 12 * 48 * 32 * 3;
@@ -141,11 +138,12 @@ impl Progress {
         if self.views.len() > 48 {
             self.views.pop_front();
         }
-        json!({"move_events":self.moves,"consecutive_rotations":self.turns,"stalled_moves":self.stalls,"consecutive_refreshes":self.refresh,"steps_since_move_request":self.steps,"last_move_result":self.last,"possible_view_revisit":revisit})
+        json!({"repeated_turns":self.turns >= 3,"repeated_stalls":self.stalls >= 2,
+               "last_move_result":self.last,"possible_view_revisit":revisit})
     }
 }
 
-fn navigation_prompts(cal: &V) -> Result<(String, String, V)> {
+fn navigation_prompts(cal: &V) -> Result<(String, String, V, String)> {
     let (geometry, band) = if cal.is_null() {
         (
             serde_json::from_str::<V>(include_str!("../sim_geometry.json"))?,
@@ -157,12 +155,18 @@ fn navigation_prompts(cal: &V) -> Result<(String, String, V)> {
             band[0].is_number() && band[1].is_number() && cal["samples"].is_array(),
             "Missing board calibration"
         );
-        let geo=format!("Real robot. Fixed low camera, unverified field of view and near blind distance. Do not infer them from the reference rendering. Level floor only. Each calibration sample is [forward cm from nose, [left body edge, center, right body edge]], positions in image percent [x,y]. Check support contact points, not labels or seat surfaces. Do not assume x=50 is straight. {cal}");
+        let edges: Vec<_> = cal["samples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|sample| &sample[1])
+            .collect();
+        let geo = "Real robot. Fixed low front camera. Field of view and near blind area unverified. Do not infer them from the rendering. Check floor contacts. Do not assume x=50 is straight.";
         (
             json!({
                 "camera":geo, "geometry":geo,
-                "span":"Use an estimated 22 cm wide and 26 cm long body plus steering margin.",
-                "band":"Use x=25..75 and floor_band_pct for y. Use calibrated samples for straight ahead and wheel margins."
+                "span":format!("Straight body projection on level floor, near to far. Each row is [left edge, center, right edge] in image percent [x,y]. Allow steering margin. {}",json!(edges)),
+                "band":"Use x=25..75 and floor_band_pct for y. Use the projected center for straight ahead."
             }),
             band,
         )
@@ -178,7 +182,12 @@ fn navigation_prompts(cal: &V) -> Result<(String, String, V)> {
     };
     let system = expand(include_str!("../room.txt").trim());
     let review = expand(include_str!("../review.txt").trim());
-    Ok((system, review, band))
+    Ok((
+        system,
+        review,
+        band,
+        geometry["camera"].as_str().unwrap().into(),
+    ))
 }
 
 fn guides() -> &'static V {
@@ -245,7 +254,7 @@ impl Sweep {
         c["capabilities"].as_object_mut().unwrap().remove("finish");
         c["finish_scan_required"] = json!(true);
         if *self == Self::Needed {
-            c["capabilities"]["scan_clockwise"] = json!("Full clockwise sweep. Before finish, verify the entire turning footprint is clear, then scan. If unsure, stay stopped for analysis or help.");
+            c["capabilities"]["scan_clockwise"] = json!("Prefer a full clockwise sweep on open floor to orient yourself and inspect unseen routes. Check the full turning footprint using current and recent views. Required before finish.");
         }
     }
 }
@@ -258,6 +267,7 @@ pub struct Mind {
     pub expert: Option<String>,
     pub plan_only: bool,
     pub require_travel: bool,
+    pub width_guides: bool,
     sweep: Sweep,
     stationary_turns: u32,
     reviewed_since_scan: bool,
@@ -299,8 +309,9 @@ impl Mind {
         ));
         fs::create_dir_all("runs")?;
         fs::DirBuilder::new().mode(0o700).create(&folder)?;
-        let (system, review, band) = navigation_prompts(cal)?;
+        let (system, review, band, camera) = navigation_prompts(cal)?;
         let cloud = Cloud {
+            simulated: cal.is_null(),
             log: log.clone(),
             folder,
             key,
@@ -308,14 +319,6 @@ impl Mind {
             calls: vec![],
         };
         append(&cloud.folder, json!({"task":task,"system":system}))?;
-        let camera = if cal.is_null() {
-            serde_json::from_str::<V>(include_str!("../sim_geometry.json"))?["geometry"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        } else {
-            format!("Real robot, estimated width 22 cm and length 26 cm. Fixed low monocular camera. Near blind zone and FOV unverified. Ground calibration {cal}")
-        };
         Ok(Self {
             cloud,
             simulated: cal.is_null(),
@@ -326,6 +329,7 @@ impl Mind {
             expert: None,
             plan_only: false,
             require_travel: false,
+            width_guides: false,
             sweep: Sweep::Needed,
             stationary_turns: 0,
             reviewed_since_scan: false,
@@ -423,7 +427,7 @@ impl Mind {
             let marked = path.with_file_name(format!("{:04}.marked.jpg", i - 1));
             prior.save(&marked)?;
             parts.extend([
-                Text(json!({"marked_copy_of_image_id":i-1,"result":sum})),
+                Text(json!({"marked_copy_of_image_id":i-1,"result":evidence::waypoint(&sum)})),
                 Photo(marked),
             ]);
             translated = m["ground_flow"]["forward_cm"]
@@ -432,7 +436,7 @@ impl Mind {
                 && sum["latest_fit_valid"] == true;
             self.progress.observed_travel |= translated;
             if sum["status"] != "REACHED" {
-                self.failures.push(sum.clone())
+                self.failures.push(evidence::waypoint(&sum))
             }
             e["motion_summary"] = sum;
         }
@@ -477,15 +481,15 @@ impl Mind {
                 } else {
                     None
                 };
-            let mut aux = vec![Text(survey.summary)];
+            let mut aux = vec![Text(evidence::sweep(&survey.summary))];
             if let Some(panorama) = survey.panorama {
                 aux.extend([
-                    Text(json!({"clockwise_panorama":"Single continuous 360 degree cylindrical image. Clockwise from left to right: rear at both edges, left at 25%, pre-turn front at 50%, right at 75%. The edges join. Seams and parallax can distort nearby objects. Approximate bearings only. No image_id. Never target a point here."})),
+                    Text(json!({"clockwise_panorama":"Continuous cylindrical sweep. Clockwise from left to right: rear, left, pre-turn front, right, rear. The edges join. Seams and parallax can distort nearby objects. Approximate bearings only. No image_id. Never target a point here."})),
                     Photo(panorama),
                 ]);
             } else {
                 for sample in survey.samples {
-                    aux.extend([Text(sample.label), Photo(sample.path)]);
+                    aux.extend([Text(evidence::view(&sample.label)), Photo(sample.path)]);
                 }
             }
             if let Some(path) = overview {
@@ -505,18 +509,25 @@ impl Mind {
             parts.extend(aux);
         }
         e["motion_record"] = json!({"move_events":self.progress.moves,"observed_travel":self.progress.observed_travel,"valid_image_ids_inclusive":[1,i],"scan_views_are_unnumbered":true});
+        append(&self.cloud.folder, json!({"frame":e}))?;
+        let e = evidence::frame(&e);
         raw.extend([Text(e.clone()), Photo(path.clone())]);
 
         self.raw.push(Turn(raw, None));
-        append(&self.cloud.folder, json!({"frame":e}))?;
         if let Some(input) = &mut expert_input {
             input.extend([Text(e.clone()), Photo(path.clone())]);
         }
-        parts.extend([Text(e), Photo(path)]);
+        let current = if self.width_guides && self.simulated {
+            crate::width_guides::render(&path)?;
+            crate::cloud::Part::Guided(path)
+        } else {
+            Photo(path)
+        };
+        parts.extend([Text(e), current]);
         let looping = self.progress.turns >= 3 || progress["possible_view_revisit"] != json!([]);
         let mut notes = vec![];
         if a["type"] == "move_to" {
-            notes.push("Before claiming passage, cite the last ground-contact range vs forward travel since that image plus rear clearance, or a confirming side view. If unsure, locate yourself by a safe turn.");
+            notes.push("Before claiming passage, match the same edges and floor contacts across views. Check both rear corners. If unsure, seek a safe confirming view.");
         } else if rotated && a["type"] != "scan_clockwise" {
             notes.push("Compare overlapping landmarks with the pre-turn view. Record any correction. If still uncertain, name the new evidence another safe turn would reveal.");
         }
@@ -527,14 +538,14 @@ impl Mind {
         }
         if looping {
             notes.push(
-                "Possible repeated view or search loop. Identify new evidence before another turn.",
+                "Possible search loop. Carefully analyze the previous result before turning again. If the same landmarks reveal nothing new, try a different approach. Otherwise name what the next view could resolve.",
             )
         }
         if self.progress.stalls == 1 && event.starts_with("Insufficient cumulative progress") {
             notes.push("Possible stall. Check partial movement and clearance. If localized, prefer a short clear alternative. Retry the same path only once for plausible slip with verified clearance.")
         }
         if self.progress.stalls >= 2 {
-            notes.push("Compare failed approaches. Seek a different clear route. A stall does not prove contact.")
+            notes.push("Compare failed approaches by landmark. If the same gap keeps blocking progress, inspect another viewpoint or choose a different route. Changing the point alone may repeat the same attempt. A stall does not prove contact.")
         }
         if a["type"] == "move_to" {
             notes.push("Compare actual progress with the original task. Choose further motion only if it serves a remaining requirement or resolves a specific uncertainty.");
@@ -546,7 +557,7 @@ impl Mind {
             notes.push("Local waypoint only. Verify task arrival separately.")
         }
         let turn = json!({"min_ms":300,"max_ms":1800});
-        let mut c = json!({"current_image_id":i,"task_model":self.model,"plan":self.plan,"progress":progress,"reminders":notes,"reference_ids":self.refs,"failure_memory":self.failures,"event":event,"motion_state":"STOPPED","floor_band_pct":self.band,"capabilities":{"move_to":true,"rotate_left":turn,"rotate_right":turn,"ask_user":true,"observe":true,"finish":true}});
+        let mut c = json!({"current_image_id":i,"task_model":self.model,"plan":self.plan,"progress":progress,"reminders":notes,"reference_ids":self.refs,"failure_memory":self.failures,"event":evidence::event(&event),"motion_state":"STOPPED","floor_band_pct":self.band,"capabilities":{"move_to":true,"rotate_left":turn,"rotate_right":turn,"ask_user":true,"observe":true,"finish":true}});
         c["body_position_policy"] = json!(include_str!("../body_position.txt").trim());
         if partial {
             c["partial_scan"] = json!(true);
@@ -603,7 +614,7 @@ impl Mind {
             c["expert_assessment"] = proposal["assessment"].clone();
             c["task_model"] = proposal["task_model"].clone();
             c["plan"] = proposal["plan"].clone();
-            c["handoff"]=json!("Check the expert route against the current numbered view. You need the present location and heading relative to visible landmarks, not the full map. A hidden future route is normal. Check whether the task already has sufficient evidence. Only seek another viewpoint if it can change the decision. Correct unsupported claims. The expert grants no clearance.");
+            c["handoff"]=json!("Treat the expert route only as a bounded handoff. Confirm it against the current numbered view. You need the present location and heading relative to visible landmarks, not the full map. A hidden future route is normal. Check whether the task already has sufficient evidence. Only seek another viewpoint if it can change the decision. Correct unsupported claims. The expert grants no clearance.");
         }
         if partial {
             c.as_object_mut().unwrap().remove("handoff");
@@ -812,17 +823,18 @@ mod tests {
 
     #[test]
     fn camera_prompts_are_isolated() {
-        let (sim, review, band) = navigation_prompts(&V::Null).unwrap();
+        let (sim, review, band, camera) = navigation_prompts(&V::Null).unwrap();
         assert_eq!(band, json!([58, 91]));
-        for prompt in [sim, review] {
-            assert!(prompt.is_ascii() && prompt.contains("25.6 cm"));
+        for prompt in [sim, review, camera] {
+            assert!(prompt.is_ascii() && prompt.contains("blind"));
             assert!(!prompt.contains("{camera}") && !prompt.contains("{geometry}"));
         }
         let cal = json!({"band":[63,79],"samples":[[50,[[40,70],[51,70],[62,70]]]]});
-        let (board, review, band) = navigation_prompts(&cal).unwrap();
+        let (board, review, band, camera) = navigation_prompts(&cal).unwrap();
         assert_eq!(band, cal["band"]);
-        for prompt in [board, review] {
-            assert!(prompt.contains(&cal.to_string()));
+        assert!(board.contains("[[40,70],[51,70],[62,70]]"));
+        for prompt in [board, review, camera] {
+            assert!(!prompt.contains(&cal.to_string()));
             assert!(
                 !prompt.contains("25.6 cm")
                     && !prompt.contains("90 deg")

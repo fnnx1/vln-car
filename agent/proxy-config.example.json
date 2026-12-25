@@ -1,0 +1,8 @@
+{
+  "routes": {
+    "deepseek-flash": {
+      "url": "https://api.deepseek.com/chat/completions",
+      "api_key": "REPLACE_WITH_DEEPSEEK_API_KEY"
+    }
+  }
+}

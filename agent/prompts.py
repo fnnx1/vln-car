@@ -133,9 +133,9 @@ def reminders(progress, event):
                      "gap, changing coordinates alone is not a new route. Inspect a specific occlusion "
                      "or find another clear approach. A stall does not prove collision.")
     if progress["consecutive_rotations"] >= 3 or progress["possible_view_revisit"]:
-        notes.append("Possible search loop. Similar views do not prove a pose or a full turn. "
+        notes.append("Possible search loop. Carefully analyze the previous result before turning again. Similar views do not prove a pose or a full turn. "
                      "Compare landmarks and stop repeating uninformative turns. Prefer a safe viewpoint "
                      "change if available, or name the new evidence another turn would reveal.")
     if model_event(event) == WAYPOINT:
-        notes.append("Within 5 cm of the selected floor point only. Check the active task stage separately.")
+        notes.append("Local waypoint only. Check the active task stage separately.")
     return notes

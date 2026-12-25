@@ -1,0 +1,3 @@
+**Cyan lines = body edges, NOT a target zone.** On the latest numbered view the two overlays show the full width used by straight travel on level ground. A point inside can be unsafe. A point outside can be valid.
+
+At the candidate row, center a copy of that full width on the proposed point. Check BOTH edges against obstacle bases. Touching leaves zero margin. Reject that point if either edge lacks clearance. A small offset may still drive straight. Check the actual approach, including the near blind area and opposite rear swing during alignment. After a stall, do not retry a blocked path just because part of the move succeeded.

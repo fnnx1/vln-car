@@ -393,34 +393,44 @@ function addSample({index,jpg}){
  views.append(button);$('sweep').hidden=false
  $('count').textContent=index+' captured'
 }
+let da3Configured=false,proxyConfigured=false
+const enhanced=()=>$('da3').checked
 function controls(busy){
- scanFormat.disabled=$('travel').disabled=executor.disabled=task.disabled=run.disabled=scanFirst.disabled=local.disabled=key.disabled=busy
+ scanFormat.disabled=$('widthGuides').disabled=$('travel').disabled=executor.disabled=task.disabled=run.disabled=scanFirst.disabled=local.disabled=key.disabled=busy
+ $('da3').disabled=busy||!proxyConfigured
+ const missing=enhanced()&&!da3Configured
+ run.disabled=busy||missing
+ if(enhanced())$('widthGuides').checked=false
+ $('widthGuides').disabled=busy||enhanced()
+ const hint=missing?'DA3 proxy unavailable. Configure the local proxy or uncheck DA3.':
+  enhanced()?'DA3 uses the original camera image. Width guides are disabled.':''
+ if($('da3Hint').textContent!==hint)$('da3Hint').textContent=hint
  expert.disabled=busy||!expertReady
  plan.disabled=busy||!expertReady
 }
 function billing(){
- const planner=expertReady?'Plan only uses direct.luciferai.cc. ':'Set LUCIFERAI_API_KEY for expert planning. '
- const runner=executor.selectedOptions[0].text
+ const planner=expertReady?(proxyConfigured?'Plan only uses the local proxy. ':'Plan only uses direct.luciferai.cc. '):(proxyConfigured?'Configure the Astra route in proxy-config.json. ':'Set LUCIFERAI_API_KEY for expert planning. ')
+ const runner=executor.selectedOptions[0].text+(proxyConfigured?' via local proxy':' direct')+(enhanced()?' + DA3':'')
  $('billing').textContent='Scan offline stays local. '+planner+
   'Navigation sends the task and images to '+(expert.checked?'Astra once, then ':'')+runner+'. Cloud calls are billed. Check full turn clearance.'
 }
 let keyReady={}
 function keyField(){return executor.value==='official'?'deepseekKey':'infermeshKey'}
 function showKey(){
- $('auth').hidden=!!keyReady[keyField()]
+ $('auth').hidden=proxyConfigured||!!keyReady[keyField()]
  key.placeholder=executor.value==='official'?'DeepSeek API Key':'InferMesh API Key'
  key.setAttribute('aria-label',key.placeholder)
  if($('auth').hidden)key.value=''
 }
 expert.onchange=billing
-executor.onchange=()=>{key.value='';showKey();billing()}
+$('da3').onchange=executor.onchange=()=>{key.value='';controls(auto);showKey();billing()}
 function launch(mode){
  if(mode!=='scan'&&!task.value.trim()){task.focus();return}
  if(mode==='navigate'&&!$('auth').hidden&&!key.value.trim()){key.focus();return}
  stop()
- startAgent={startAgent:true,mode,executor:executor.value,requireTravel:$('travel').checked,scanFirst:scanFirst.checked,scanFormat:scanFormat.value,expert:expert.checked}
+ startAgent={startAgent:true,mode,executor:executor.value,da3:mode==='navigate'&&enhanced(),widthGuides:$('widthGuides').checked,requireTravel:$('travel').checked,scanFirst:scanFirst.checked,scanFormat:scanFormat.value,expert:expert.checked}
  if(mode!=='scan')startAgent.task=task.value
- if(mode==='navigate')startAgent[keyField()]=key.value.trim()
+ if(mode==='navigate'&&!proxyConfigured)startAgent[keyField()]=key.value.trim()
  clips.length=0;$('replay')?.remove()
  clearSweep()
  controls(true);run.textContent='Preparing...'
@@ -448,15 +458,25 @@ async function step(){
    const {phase,lines,hold}=next.agent
    const wasAuto=auto
    auto=phase!=="Waiting"&&phase!=="Finished"
+   da3Configured=next.agent.da3Configured===true
+   proxyConfigured=next.agent.proxyConfigured===true
+   if(Array.isArray(next.agent.proxyModels)&&next.agent.proxyModels.length){
+    const labels={"deepseek-flash":"DeepSeek Flash (official)","DeepSeek/DeepSeek-V4.1-Flash":"InferMesh DeepSeek V4.1 Flash","Qwen/Qwen4-35B-A3B":"InferMesh Qwen4 35B A3B","gpt-6.3-astra":"GPT-6.3 Astra"}
+    for(const option of executor.options)option.hidden=true
+    for(const model of next.agent.proxyModels){
+     const value=model==='deepseek-flash'?'official':model.startsWith('DeepSeek/')?'deepseek':model.startsWith('Qwen/')?'qwen':null
+     if(value){const option=[...executor.options].find(o=>o.value===value);option.hidden=false;option.textContent=labels[model]||model}
+    }
+   }
+   controls(auto)
    keyReady=next.agent.keyReady;showKey()
    if(expertReady!==next.agent.expertReady){
     expertReady=next.agent.expertReady
-    expert.checked=expertReady
+    if(!expertReady)expert.checked=false
     billing()
    }
    if(next.agent.sample)addSample(next.agent.sample)
    if(next.agent.panorama)addPanorama(next.agent.panorama)
-   controls(auto)
    pauseButton.disabled=!auto||phase==='Resuming'
    pauseButton.textContent=phase==='Paused'?'Resume':'Pause'
    run.textContent=auto?phase:'Start navigation'

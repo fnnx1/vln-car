@@ -1,7 +1,7 @@
 import camera from './camera.json' with {type:'json'}
 // Metres. Y is up, the entrance faces -Z. Layout estimates, not a survey.
 export const room = {width:3.5, length:6, tile:0.5, start:-.45, startYaw:Math.PI, hall:2, door:1.10,
-  carWidth:0.22, carLength:0.26, ...camera,
+  carLength:0.26, ...camera,
   targetX:0.12, targetZ:-2.26, deskX:1.33, rows:[-1.4,1.05]}
 // Structural footprints in metres, shared by rendering and collision tests.
 const {width:w,length:l,hall,door}=room

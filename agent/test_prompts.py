@@ -29,16 +29,27 @@ class PromptTests(unittest.TestCase):
 
     def test_pivot_and_passage_evidence(self):
         for prompt in (room.PROMPT, room.REVIEW):
+            self.assertIn("Prefer scan_clockwise for orientation when available", prompt)
+            self.assertIn("Missing depth is neutral", prompt)
+            self.assertIn("Indirect visual evidence can establish it", prompt)
             self.assertIn("verified open floor", prompt)
             self.assertIn("overlapping side and rear views", prompt)
             self.assertIn("pre-turn pose", prompt)
             self.assertIn("full sweep needs clearance all around", prompt)
 
+    def test_goal_progress_and_handoff(self):
+        for phrase in ("Make concrete progress and verify the result",
+                       "useful remaining work is not blocked",
+                       "Preserve facts that are still true",
+                       "describe the concrete blocking condition and what you tried",
+                       "whole objective is achieved"):
+            self.assertIn(phrase, room.PROMPT)
+
     def test_stall_and_recovery(self):
         self.assertIn("short clear alternative", self.notes("move_to", NO_PROGRESS))
         self.assertIn("stalled", self.notes("move_to", NO_PROGRESS))
         self.assertIn("stalled", self.notes("rotate_right"))
-        self.assertIn("5 cm", self.notes("move_to", WAYPOINT))
+        self.assertIn("Local waypoint", self.notes("move_to", WAYPOINT))
         self.assertIn("short clear alternative", self.notes("move_to", NO_PROGRESS))
 
     def test_repeated_actions(self):
@@ -66,15 +77,13 @@ class PromptTests(unittest.TestCase):
         self.assertIn("finish_scan_image_id", room.PROMPT)
         self.assertIn("A partial sweep cannot confirm completion", room.PROMPT)
         self.assertIn("There is no reliable wheel-speed feedback", room.PROMPT)
-        self.assertIn("90 degrees", room.PROMPT)
-        self.assertIn("pixel row 180) it is about 1.93 m", room.PROMPT)
-        self.assertIn("at 55% about 1.17 m", room.PROMPT)
-        self.assertIn("22 cm wide", room.PROMPT)
+        self.assertIn("qualitative spatial terms", room.PROMPT)
+        self.assertIn("slight_or_none", room.PROMPT)
         self.assertIn("wheel slip", room.PROMPT)
         self.assertIn("Insufficient cumulative progress", room.PROMPT)
         self.assertIn("Keep occluded candidates", room.PROMPT)
         self.assertIn("narrowest gap", room.PROMPT)
-        self.assertIn("x=36..64%", room.PROMPT)
+        self.assertIn("whole projected width", room.PROMPT)
         self.assertIn("earlier candidate", room.PROMPT)
         self.assertIn("nearest left and right", runtime.ROUTE_RECALL)
         self.assertNotIn("finish", self.notes("move_to", WAYPOINT))
@@ -164,7 +173,9 @@ class PromptTests(unittest.TestCase):
         bottom = camera["pitch"] + math.atan(camera["imageHeight"] / (2 * camera["focal"]))
         distance = camera["cameraAheadOfNose"] + camera["cameraHeight"] / math.tan(bottom)
         for prompt in (room.PROMPT, room.REVIEW):
-            self.assertIn(f"{distance*100:.1f} cm", prompt)
+            self.assertNotIn(f"{distance*100:.1f} cm", prompt)
+            self.assertIn("blind area", prompt)
+            self.assertNotRegex(prompt, r"_cm|_deg|\d\s*(?:cm|m|deg(?:rees)?)\b")
             self.assertTrue(prompt.isascii())
         self.assertIn("current_state", room.REPLY_GUIDES["review"]["example"]["plan_update"])
 
@@ -470,8 +481,8 @@ class PromptTests(unittest.TestCase):
             self.assertEqual(independent.kwargs["system"], room.REVIEW)
             parts, answer = independent.args[1]["_dialogue"][0]
             self.assertIsNone(answer)
-            self.assertEqual(parts, [*room.mission_prefix("Navigate"), m.events[0], m.folder/"0001.png",
-                                     m.events[1], m.folder/"0002.png"])
+            self.assertEqual(parts, [*room.mission_prefix("Navigate"), room.visual_frame(m.events[0]), m.folder/"0001.png",
+                                     room.visual_frame(m.events[1]), m.folder/"0002.png"])
             self.assertEqual(deep.args[1]["independent_review"], report)
             self.assertTrue(deep.args[1]["summary_required"])
             self.assertEqual(initial.args[1]["reply_guide"], room.REPLY_GUIDES["initial"])
@@ -639,6 +650,7 @@ class PromptTests(unittest.TestCase):
             m.plan(jpg, WAYPOINT)
             self.assertEqual(m.ctx["failure_memory"], [failure])
             summary = m.ctx["history"][-1]["motion_summary"]
+            self.assertNotRegex(str(m.turn_parts()), r"_cm|_deg|5 cm|monotonic_s")
             self.assertEqual(summary["status"], "REACHED")
             self.assertFalse(m.ctx["state_update_required"])
             self.assertIsNone(summary["estimated_net_cm"])

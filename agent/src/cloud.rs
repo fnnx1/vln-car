@@ -13,6 +13,7 @@ use std::{
 pub enum Part {
     Text(V),
     Photo(PathBuf),
+    Guided(PathBuf),
     Vehicle(&'static [u8]),
 }
 pub struct Turn(pub Vec<Part>, pub Option<V>);
@@ -60,12 +61,10 @@ impl Executor {
 }
 pub fn valid_key(key: &str) -> bool {
     !key.is_empty()
-        && key.len() <= 512
-        && key
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
+
 pub struct Cloud {
+    pub simulated: bool,
     pub folder: PathBuf,
     pub key: String,
     pub executor: Executor,
@@ -75,7 +74,16 @@ pub struct Cloud {
 fn messages(w: &mut impl Write, sys: &str, turns: &[Turn], omit_recall: bool) -> Result<usize> {
     let mut images = 0;
     write!(w, "{}", json!({"role":"system","content":sys}))?;
-    for Turn(parts, reply) in turns {
+    // Keep a guide through same-view corrections and analysis, then revert
+    // that frame to its original photo as soon as a newer view arrives.
+    let guided_turn = if omit_recall {
+        None
+    } else {
+        turns
+            .iter()
+            .rposition(|turn| turn.0.iter().any(|p| matches!(p, Part::Guided(_))))
+    };
+    for (index, Turn(parts, reply)) in turns.iter().enumerate() {
         write!(w, ",{{\"role\":\"user\",\"content\":[")?;
         for (j, p) in parts.iter().enumerate() {
             if j > 0 {
@@ -87,17 +95,25 @@ fn messages(w: &mut impl Write, sys: &str, turns: &[Turn], omit_recall: bool) ->
                     continue;
                 }
                 Part::Vehicle(data) => ("png", STANDARD.encode(data)),
-                Part::Photo(path) => ("jpeg", STANDARD.encode(fs::read(path)?)),
+                Part::Guided(path) if guided_turn == Some(index) => (
+                    "jpeg",
+                    STANDARD.encode(fs::read(path.with_extension("guide.jpg"))?),
+                ),
+                Part::Guided(path) | Part::Photo(path) => {
+                    ("jpeg", STANDARD.encode(fs::read(path)?))
+                }
             };
             images += 1;
             write!(w,"{{\"type\":\"image_url\",\"image_url\":{{\"url\":\"data:image/{mime};base64,{data}\"}}}}")?;
         }
         if !omit_recall {
-            write!(
-                w,
-                ",{}",
-                json!({"type":"text","text":include_str!("../recall.txt").trim()})
-            )?;
+            let recall = include_str!("../recall.txt").trim();
+            let prompt = if guided_turn.is_some() && index + 1 == turns.len() {
+                format!("{}\n\n{recall}", include_str!("../width_guides.txt").trim())
+            } else {
+                recall.to_owned()
+            };
+            write!(w, ",{}", json!({"type":"text","text":prompt}))?;
         }
         write!(w, "]}}")?;
         if let Some(r) = reply {
@@ -191,7 +207,12 @@ impl Cloud {
         expert_key: Option<String>,
     ) -> Result<Option<String>> {
         let expert = expert_key.is_some();
-        let key = expert_key.unwrap_or_else(|| self.key.clone());
+        let all_proxy = std::env::var_os("VLN_PROXY_URL").is_some();
+        let key = if all_proxy {
+            std::env::var("VLN_PROXY_TOKEN")?
+        } else {
+            expert_key.unwrap_or_else(|| self.key.clone())
+        };
         ensure!(valid_key(&key), "Invalid key format");
 
         let thinking = deep || matches!(self.executor, Executor::DeepSeek | Executor::Official);
@@ -206,11 +227,25 @@ impl Cloud {
         };
         let path = self.folder.join("request.tmp");
         let mut w = BufWriter::new(fs::File::create(&path)?);
-        let body = if expert {
-            json!({"model":"gpt-6.3-astra","response_format":{"type":"json_object"},"max_completion_tokens":4096})
+        let mut body = if expert {
+            json!({"model":"gpt-6.3-astra","stream":false,"response_format":{"type":"json_object"},"max_completion_tokens":4096})
         } else {
             self.executor.request(deep)
         };
+        let proxy = all_proxy || (!expert && std::env::var_os("VLN_DA3").is_some());
+        if proxy && std::env::var_os("VLN_DA3").is_some() {
+            let id = turns
+                .iter()
+                .rev()
+                .flat_map(|t| t.0.windows(2).rev())
+                .find_map(|pair| match pair {
+                    [Part::Text(label), Part::Photo(_)] => label["image_id"].as_u64(),
+                    _ => None,
+                })
+                .ok_or_else(|| anyhow::anyhow!("Missing camera frame"))?;
+            body["vln"] = json!({"version":1,"image_id":id,
+                "profile":if self.simulated {"room-v1"} else {"board-unverified"}});
+        }
         write!(
             w,
             "{},\"messages\":[",
@@ -244,13 +279,20 @@ impl Cloud {
                         "-T",
                     ])
                     .arg(&path)
-                    .arg(if expert {
-                        "https://direct.luciferai.cc/v1/chat/completions"
+                    .args(["--noproxy", "127.0.0.1"])
+                    .arg(if all_proxy {
+                        std::env::var("VLN_PROXY_URL")?
+                    } else if expert {
+                        "https://direct.luciferai.cc/v1/chat/completions".to_owned()
+                    } else if proxy {
+                        "http://127.0.0.1:8798/v1/chat/completions".to_owned()
                     } else if matches!(self.executor, Executor::Official) {
-                        "https://api.deepseek.com/chat/completions"
+                        "https://api.deepseek.com/chat/completions".to_owned()
                     } else {
                         "https://infermesh-api.jinan.opencomputing.cn/v1/chat/completions"
+                            .to_owned()
                     })
+                    .env_remove("VLN_DA3_TOKEN")
                     .env_remove("INFERMESH_API_KEY")
                     .env_remove("LUCIFERAI_API_KEY")
                     .env_remove("DEEPSEEK_API_KEY")
@@ -301,7 +343,7 @@ impl Cloud {
                     counts["reasoning_tokens"] = json!(n);
                 }
                 let call = json!({"model":body["model"],"images":images,"elapsed_ms":start.elapsed().as_millis(),
-            "usage":counts,"thinking":if expert {V::Null}else{json!(thinking)},"independent":review,
+            "da3":body.get("vln").is_some(),"usage":counts,"thinking":if expert {V::Null}else{json!(thinking)},"independent":review,
             "max_tokens":body.get("max_tokens").unwrap_or(&body["max_completion_tokens"]),"timeout_s":if seconds==0 {V::Null} else {json!(seconds)},"reasoning_effort":body["reasoning_effort"],
             "image_storage_full":storage_full,"attempt":index+1,"http_status":http,"curl_exit":code,"retry_after_s":if retry {delay} else {0},
             "timeout":timeout,"finish_reason":finish});
@@ -374,6 +416,16 @@ mod tests {
                 );
                 bytes.push(b']');
                 let body: V = serde_json::from_slice(&bytes).unwrap();
+                for turn in &body.as_array().unwrap()[1..] {
+                    let last = turn["content"].as_array().unwrap().last().unwrap();
+                    assert_eq!(
+                        last["text"]
+                            .as_str()
+                            .unwrap()
+                            .ends_with("**ENSURE WHERE YOU ARE!!!**"),
+                        !review
+                    );
+                }
                 let parts = &body[1]["content"];
                 for (index, bytes) in expected.iter().enumerate() {
                     let j = 1 + 2 * index;

@@ -1,8 +1,10 @@
 mod board;
 mod cloud;
+mod evidence;
 mod mind;
 mod protocol;
 mod scan;
+mod width_guides;
 use anyhow::{bail, ensure, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use mind::Mind;
@@ -69,6 +71,13 @@ impl Mission {
         let format = scan::Format::parse(&s["scanFormat"])?;
         let scan_only = s["mode"] == "scan";
         let plan_only = s["mode"] == "plan";
+        if !scan_only && !plan_only && std::env::var_os("VLN_DA3").is_some() {
+            ensure!(
+                s["calibration"].is_null(),
+                "DA3 board calibration unavailable"
+            );
+            ensure!(s["widthGuides"] != true, "DA3 requires original photos");
+        }
         let start_scan = scan_only || s["scanFirst"] == true;
         ensure!(
             !start_scan || (!preview && optics.is_some()),
@@ -88,6 +97,8 @@ impl Mission {
             "Invalid expert key format"
         );
         let mut mind = Mind::new(task.into(), key, executor, &s["calibration"], tx)?;
+        mind.width_guides =
+            s["widthGuides"] == true && s["calibration"].is_null() && !scan_only && !plan_only;
         mind.optics = optics;
         mind.scan_format = format;
         mind.expert = expert;

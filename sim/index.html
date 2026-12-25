@@ -27,8 +27,11 @@
 <option value="auto">Auto</option><option value="panorama">360 panorama</option><option value="frames">Separate frames</option>
 </select></div>
 <p id="scanHint">The expert gets full frames. The navigator gets a numbered grid.</p>
+<label><input type="checkbox" id="da3" checked>DA3 geometry (local proxy)</label>
+<p id="da3Hint" role="status"></p>
+<label><input type="checkbox" id="widthGuides">Agent width guides (experimental)</label>
 <label><input type="checkbox" id="travel" checked>Require travel before finish</label>
-<label><input type="checkbox" id="expert" disabled>Plan once with GPT-6.3-Astra</label>
+<label><input type="checkbox" id="expert" autocomplete="off" disabled>Plan once with GPT-6.3-Astra</label>
 </div>
 <div class="row"><button id="local" disabled>Scan offline</button><button id="plan" disabled>Plan only</button></div>
 <p id="billing"></p>
@@ -49,4 +52,4 @@
 <div class="row"><label>02 Simulation state</label><span id="status"></span></div><p>Lateral / Forward / Heading</p><output id="pose"></output><hr>
 <div class="row"><label>03 Board floor control</label><button id="stop">Space: stop</button></div><p>Click visible floor 30-100 cm ahead in the robot view or select a turn, then hold H to execute. Releasing stops the robot.</p><div id="keys"><button id="l">Turn left</button><button id="hold">Execute H</button><button id="r">Turn right</button></div><p id="feedback"></p>
 <p>Robot dimensions and camera pose are estimates. Motion uses planar kinematics and oriented rectangular collision boundaries.</p></aside></main>
-<script type="module" src="room.js?v=15"></script></html>
+<script type="module" src="room.js?v=18"></script></html>

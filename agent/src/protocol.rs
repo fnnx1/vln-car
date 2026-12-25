@@ -505,6 +505,20 @@ mod tests {
     }
 
     #[test]
+    fn missing_depth_does_not_veto_visual_clearance() {
+        let mut r = response();
+        r["action"] = json!({"type":"rotate_left","duration_ms":450});
+        r["observation"] = json!("DA3 has no_data. Check the side landmark.");
+        r["turn_clearance"] = json!({
+            "sides":"Images 1 and 2 show both edges outside the turning arc.",
+            "rear":"Image 1 shows broad empty floor behind both corners after the straight approach."
+        });
+        assert!(validate(&r, &context()).is_ok());
+        r["turn_clearance"]["rear"] = json!("Rear corner clearance is unknown.");
+        assert!(validate(&r, &context()).is_err());
+    }
+
+    #[test]
     fn uncertain_position_blocks_progress_until_reassessed() {
         let mut c = context();
         c["plan"] = response()["plan"].clone();

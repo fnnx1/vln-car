@@ -193,12 +193,45 @@ print('200',end='')
         self.assertEqual(ctx[2]['current_image_id'], 2)
         self.assertNotIn('expert_assessment', ctx[2])
 
+    def test_width_guides_only_on_current_executor_frame(self):
+        self.frame.update(widthGuides=True)
+        first = dict(action=dict(type='observe'), localized=True,
+                     plan_update=dict(current_state='At start.'))
+        end = dict(action=dict(type='ask_user', message='Check the path.'))
+        _, requests = self.play([EXPERT, first, end])
+        folder = next(self.path.rglob('history.jsonl')).parent
+        legend = (ROOT / 'agent/width_guides.txt').read_text().strip()
+        self.assertTrue(legend.isascii())
+        self.assertIn('NOT a target zone', legend)
+        self.assertIn('center a copy', legend)
+        self.assertIn('BOTH edges', legend)
+        def photo(message):
+            parts = [p for p in message['content'] if p['type'] == 'image_url']
+            return base64.b64decode(parts[-1]['image_url']['url'].split(',')[1])
+        raw = (folder / '0001.jpg').read_bytes()
+        guide = (folder / '0001.guide.jpg').read_bytes()
+        self.assertNotEqual(raw, guide)
+        self.assertEqual(photo(requests[0]['messages'][1]), raw)
+        self.assertNotIn(legend, str(requests[0]))
+        self.assertEqual(photo(requests[1]['messages'][1]), guide)
+        self.assertEqual(photo(requests[2]['messages'][1]), raw)
+        self.assertEqual(photo(requests[2]['messages'][-1]),
+                         (folder / '0002.guide.jpg').read_bytes())
+        for r in requests[1:]:
+            texts = [item['text'] for msg in r['messages'] if msg['role'] == 'user'
+                     for item in msg['content'] if item['type'] == 'text']
+            self.assertIn(legend, texts[-1])
+            self.assertTrue(texts[-1].endswith('**ENSURE WHERE YOU ARE!!!**'))
+            self.assertNotIn(legend, ''.join(texts[:-1]))
+
     def test_official_executor(self):
         self.frame.update(executor='official', deepseekKey='offline-official')
         end = dict(action=dict(type='ask_user', message='Check clearance.'),
                    localized=False, plan_update=dict(current_state='At start.'))
         state, req = self.play([EXPERT, end])
         self.assertEqual(req[1]['model'], 'deepseek-flash')
+        self.assertNotIn('Cyan lines', str(req))
+        self.assertFalse(list(self.path.rglob('*.guide.jpg')))
         self.assertEqual(state['outcome'], 'unresolved')
 
     def test_qwen_executor_and_travel_gate(self):
@@ -368,13 +401,18 @@ print('200',end='')
         state, requests = self.play([EXPERT, retry, end])
         self.assertIn('ask_user', state['lines'][-1])
         self.assertEqual([r['model'] for r in requests].count('gpt-6.3-astra'), 1)
+        self.assertIs(requests[0]['stream'], False)
         expert, first, second = [r['messages'][1]['content'] for r in requests]
         run = next((self.path / 'runs').iterdir())
         current = (run / '0001.jpg').read_bytes()
         scan = run / 'scan-0001'
         photos = self.labeled_photos(expert)
         self.assertIn('vehicle_reference', photos[0][0])
-        self.assertEqual([p[0] for p in photos[3:-1]], json.loads((scan / 'scan.json').read_text())['frames'])
+        labels = [p[0] for p in photos[3:-1]]
+        local = json.loads((scan / 'scan.json').read_text())['frames']
+        self.assertEqual([v['clockwise_view'] for v in labels], [v['clockwise_view'] for v in local])
+        self.assertTrue(all(set(v) == {'clockwise_view', 'approx_direction'} for v in labels))
+        self.assertTrue(all('bearing_deg' in v for v in local))
         self.assertEqual([p[1] for p in photos], [*VEHICLE, *samples, current])
         self.assertTrue(all('image_id' not in label for label, _ in photos[:-1]))
         self.assertEqual(photos[-1][0]['image_id'], 1)
@@ -481,6 +519,12 @@ print('200',end='')
         req = [json.loads(f.read_text()) for f in sorted(self.path.glob('*.request'))]
         self.assertEqual(len(req), len(answers))
         self.assertEqual([r['model'] for r in req].count('gpt-6.3-astra'), 1)
+        for request in req:
+            for message in request['messages']:
+                content = message['content']
+                text = content if isinstance(content, str) else ' '.join(
+                    part.get('text', '') for part in content)
+                self.assertNotRegex(text, r'_cm|_deg|board_frame_seq|_monotonic_s|\d\s*(?:cm|m|deg(?:rees)?)\b')
         route, first, corrected, followup, review, final = [r['messages'][1]['content'] for r in req]
         self.assertEqual(first[:-2], corrected[:-2])
         self.assertTrue(json.loads(corrected[-2]['text'])['validation_errors'])
@@ -489,6 +533,8 @@ print('200',end='')
 
         run = next((self.path / 'runs').iterdir())
         scan = run / 'scan-0001'
+        self.assertIn('Within 5 cm', (run / 'history.jsonl').read_text())
+        self.assertIn('Local waypoint reached', json.dumps(req[-1]))
         if scan_format == 'panorama':
             panorama = (scan / 'panorama.jpg').read_bytes()
             self.assertEqual(panoramas, [panorama])
@@ -515,7 +561,9 @@ print('200',end='')
             else:
                 labels = [label for label, _ in photos[3:-1]]
                 self.assertEqual([v['clockwise_view'] for v in labels], list(range(1, len(samples) + 1)))
-                angles = [v['bearing_deg'] for v in labels]
+                self.assertEqual(labels[0]['approx_direction'], 'front')
+                self.assertIn('rear', [v['approx_direction'] for v in labels])
+                angles = [v['bearing_deg'] for v in json.loads((scan/'scan.json').read_text())['frames']]
                 self.assertEqual(angles[0], 0)
                 self.assertTrue(all(a < b for a, b in zip(angles, angles[1:])))
 

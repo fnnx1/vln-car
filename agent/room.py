@@ -188,6 +188,30 @@ def summarize_move(action, motion, event, result_id):
     return result
 
 
+def visual_event(text):
+    if text == WAYPOINT:
+        return "Local waypoint reached"
+    if text and text.startswith(NO_PROGRESS):
+        return NO_PROGRESS
+    if text and " cm" in text:
+        return "Check the selected floor point and the latest view"
+    return text
+
+
+def visual_waypoint(summary):
+    return {key: summary[key] for key in
+            ("source_image_id", "result_image_id", "status", "requested_pct")}
+
+
+def visual_frame(event):
+    # Offline comparison retains raw feedback locally, as in Rust.
+    frame = dict(image_id=event["image_id"], event=visual_event(event.get("event")),
+                 previous_action=event.get("previous_action"))
+    if "motion_summary" in event:
+        frame["motion_summary"] = visual_waypoint(event["motion_summary"])
+    return frame
+
+
 def mark_selection(path, summary):
     with Image.open(path) as original:
         image = original.convert("RGB")
@@ -362,7 +386,7 @@ class Mission:
             self.events[-1].get("motion_summary", {}).get("status") in ("STALLED", "UNCONFIRMED"))
         notes = reminders(progress, event)
         if previous_type == "move_to":
-            notes.append("Before claiming passage, cite the last ground-contact range vs forward travel since that image plus rear clearance, or a confirming side view. If unsure, locate yourself by a safe turn.")
+            notes.append("Before claiming passage, match the same edges and floor contacts across views. Check both rear corners. If unsure, seek a safe confirming view.")
         elif rotated:
             notes.append("Compare overlapping landmarks with the pre-turn view. Record any correction. If still uncertain, name the new evidence another safe turn would reveal.")
         if notes:
@@ -378,12 +402,17 @@ class Mission:
                     "capabilities", "validation_errors", "correction", "independent_review", "summary_required", "state_update_required", "previously_uncertain", "recovery_only", "reply_guide") if k in ctx}]
         i = ctx["current_image_id"]
         parts = mission_prefix(self.task) if i == 1 else []
-        event = ctx["history"][-1]
+        event = visual_frame(ctx["history"][-1])
         if "motion_summary" in event:
             source = event["motion_summary"]["source_image_id"]
             parts.extend([{"marked_copy_of_image_id": source}, self.frames[source-1]])
-        parts.extend([event, self.folder/f"{i:04}.png",
-                      {k: v for k, v in ctx.items() if k not in ("task", "history", "image_ids")}])
+        context = {k: v for k, v in ctx.items()
+                   if k not in ("task", "history", "image_ids", "frame_timing_s")}
+        context["event"] = event["event"]
+        context["progress"] = dict(ctx["progress"], last_move_result=visual_event(
+            ctx["progress"]["last_move_result"]))
+        context["failure_memory"] = [visual_waypoint(m) for m in ctx["failure_memory"]]
+        parts.extend([event, self.folder/f"{i:04}.png", context])
         return parts
 
     def request(self):
@@ -395,7 +424,7 @@ class Mission:
             # Reopen originals. self.frames contains marked copies after move_to.
             parts = mission_prefix(self.task)
             for event in self.ctx["history"]:
-                parts.extend([event, self.folder/f"{event['image_id']:04}.png"])
+                parts.extend([visual_frame(event), self.folder/f"{event['image_id']:04}.png"])
             self.pending_parts = parts
             self.log("Independent review: original frames and motion only")
             payload = {"_independent": True, "_dialogue": [(parts, None)]}

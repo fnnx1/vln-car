@@ -48,7 +48,13 @@ pub fn run(preview: bool) -> Result<()> {
         "Scan only is offline"
     );
     let expert = if flag("--expert") || plan_only {
-        Some(std::env::var("LUCIFERAI_API_KEY")?)
+        Some(std::env::var(
+            if std::env::var_os("VLN_PROXY_URL").is_some() {
+                "VLN_PROXY_TOKEN"
+            } else {
+                "LUCIFERAI_API_KEY"
+            },
+        )?)
     } else {
         None
     };
@@ -56,9 +62,15 @@ pub fn run(preview: bool) -> Result<()> {
     let executor = std::env::var("VLN_EXECUTOR").unwrap_or_else(|_| "deepseek".into());
     let key = if plan_only || scan_only {
         String::new()
+    } else if std::env::var_os("VLN_PROXY_URL").is_some() {
+        std::env::var("VLN_PROXY_TOKEN")?
     } else {
         std::env::var(if executor == "official" {
-            "DEEPSEEK_API_KEY"
+            if std::env::var_os("VLN_DA3").is_some() {
+                "VLN_DA3_TOKEN"
+            } else {
+                "DEEPSEEK_API_KEY"
+            }
         } else {
             "INFERMESH_API_KEY"
         })?
@@ -67,6 +79,7 @@ pub fn run(preview: bool) -> Result<()> {
         .ok()
         .map(|v| Optics::measured(v.parse()?))
         .transpose()?;
+    std::env::remove_var("VLN_DA3_TOKEN");
     std::env::remove_var("INFERMESH_API_KEY");
     std::env::remove_var("DEEPSEEK_API_KEY");
     let mut token = String::new();

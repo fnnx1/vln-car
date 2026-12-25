@@ -1,5 +1,6 @@
 """Simulator transport only. Rust owns the mission and all action decisions."""
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -7,15 +8,22 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Mission:
-    def __init__(self, key, expert_key, mode, scan_first, executor):
+    def __init__(self, key, expert_key, mode, scan_first, executor, da3=False, proxy_url="", proxy_token=""):
         self.phase = "Waiting"
         self.link_lost = False
         self.lines = []
         self.launch = dict(expertKey=expert_key, mode=mode, scanFirst=scan_first, executor=executor)
         self.launch["deepseekKey" if executor == "official" else "infermeshKey"] = key
+        env = os.environ.copy()
+        env.pop("VLN_DA3", None)
+        if da3:
+            env["VLN_DA3"] = "1"
+        if proxy_url and proxy_token:
+            env["VLN_PROXY_URL"] = proxy_url
+            env["VLN_PROXY_TOKEN"] = proxy_token
         self.proc = subprocess.Popen(
             [ROOT / "agent/target/release/vln-agent", "--sim"],
-            cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         )
 
     def close(self):
@@ -35,6 +43,7 @@ class Mission:
         self.link_lost = False
         if first:
             packet.update(self.launch, task=data["task"], scanFormat=data.get("scanFormat", "auto"),
+                          widthGuides=data.get("widthGuides") is True,
                           requireTravel=data.get("requireTravel") is True)
             self.launch = None
         try:
