@@ -1,6 +1,30 @@
-# PYNQ-Z1 固定标定 floor 原生版
+# PYNQ-Z1 实机控制与地面跟踪
 
-本目录独立于旧版 point.sh。服务使用 Rust、V4L2 C、OpenCV C++ 的 C ABI 和 Verilog，不依赖 Python。网页和标定文件在编译时嵌入。仅迁移固定 floor 模式，手动标定与预览仍保留在旧工程。电机仍由原有独立 Rust 程序在收到新指令时控制。没有避障、硬件看门狗或自动 360° 扫描。
+[项目结构](../README.md#项目结构) · [实车电机与串口](../ZMotor370B.md)
+
+原生 `floor` 服务使用固定地面标定，通过 V4L2 采集图像，经 C 接口调用 OpenCV，并支持 FPGA 加速。网页和标定文件在编译时嵌入，运行时无需 Python。手动标定与预览仍由 [point.sh](../point.sh) 和 [point/](../point/) 提供。
+
+## 板端进程与控制权限
+
+- [floor](src/) 通过 [vision.rs](src/vision.rs) 和 [flow.rs](src/flow.rs) 处理图像与运动估计，[control.rs](src/control.rs) 执行局部控制。跟踪失效、运动授权撤销或到期时，控制器停车。
+- [motor](../src/) 独占电机串口。[guarded.rs](../src/guarded.rs) 处理运动授权，[lib.rs](../src/lib.rs) 定义轮序和串口帧。
+- 启用自动导航时，[vln-agent](../agent/README.md) 通过 `127.0.0.1:8765` 访问 [floor 接口](src/http.rs)。`/frame` 返回相机图像和状态，`/agent-state` 只返回状态。
+
+顺时针环视由 Agent 组织。实车默认关闭环视，启用前须标定当前采集模式的水平视场。板端当前采集分辨率为 640×480。切换到 640×360 MJPEG 时，须重新验证取景、[实车地面标定](../point/tile-50cm.json)和跟踪。
+
+独立 floor 服务没有自动避障功能。板卡没有硬件看门狗，现场应备好断电手段。SSH 断开后须现场确认车轮已停。
+
+## 离线检查
+
+在仓库根目录执行。交叉编译目标为 `armv7-unknown-linux-musleabihf`。
+
+```sh
+cargo test --locked
+cargo board
+cargo test --locked --manifest-path native/Cargo.toml
+```
+
+[vision/](../vision/) 保存采集工具和共享 Vivado 脚本。部署前核对原生工程使用的 FPGA 配置与驱动版本。
 
 ## 复现
 
