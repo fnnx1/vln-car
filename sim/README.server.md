@@ -21,7 +21,7 @@
 ## 故障排查
 
 - `/step` 返回 HTTP 409 时，关闭占用同一服务的其他控制窗口。
-- 代理启动失败时，查看 `runs/proxy.log`，检查 8798 端口占用和 DA3 环境。模型列表不完整时，核对配置中的模型名和代理状态。
-- 模型已回复但小车未执行动作时，按图号检查 `runs/room-rust-*/history.jsonl` 中的动作、校验错误和控制事件。
+- 代理启动失败时，查看 `runs/logs/proxy.log`，检查 8798 端口占用和 DA3 环境。模型列表不完整时，核对配置中的模型名和代理状态。
+- 模型已回复但小车未执行动作时，按图号检查 `runs/experiments/navigation/room-rust-*/history.jsonl` 中的动作、校验错误和控制事件。
 
 在仓库根目录运行 `python3 -m unittest agent.test_mission agent.test_da3_proxy`，可用本地模拟请求检查任务流程和代理接口。

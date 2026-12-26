@@ -460,11 +460,9 @@ def mission_prefix(task):
 class Mission:
     def __init__(self, key):
         self.key = key
-        self.folder = Path(
-            tempfile.mkdtemp(
-                prefix="room-", dir=Path(__file__).resolve().parents[1] / "runs"
-            )
-        )
+        root = Path(__file__).resolve().parents[1] / "runs/experiments/navigation"
+        root.mkdir(parents=True, exist_ok=True)
+        self.folder = Path(tempfile.mkdtemp(prefix="room-", dir=root))
         print(self.folder.resolve(), flush=True)
         self.pool = ThreadPoolExecutor(1)
         self.phase = "Waiting"

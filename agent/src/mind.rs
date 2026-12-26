@@ -300,14 +300,15 @@ impl Mind {
         cal: &V,
         log: Sender<String>,
     ) -> Result<Self> {
-        let folder = std::path::PathBuf::from(format!(
-            "runs/room-rust-{}-{}",
+        let root = std::path::Path::new("runs/experiments/navigation");
+        fs::create_dir_all(root)?;
+        let folder = root.join(format!(
+            "room-rust-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_nanos()
         ));
-        fs::create_dir_all("runs")?;
         fs::DirBuilder::new().mode(0o700).create(&folder)?;
         let (system, review, band, camera) = navigation_prompts(cal)?;
         let cloud = Cloud {

@@ -16,7 +16,7 @@
 
 [执行提示词](room.txt) 和[每轮提醒](recall.txt) 指导导航决策。[专家规划](expert.txt)和[独立复核](review.txt)分别使用各自的提示词。[回复格式](reply_guides.json)规定各类决策需要填写的字段。Rust 在编译时嵌入这些文件，修改后重启带 Agent 的网页服务即可重新构建桌面版。
 
-复盘时，从 `runs/room-rust-*/history.jsonl` 读取决策图号。例如，图 8 对应 `0008.jpg`，若该图摄于环视结束后，过程图保存在 `scan-0008/`。本地记录保留精确测量，模型收到定性描述。
+复盘时，从 `runs/experiments/navigation/room-rust-*/history.jsonl` 读取决策图号。例如，图 8 对应 `0008.jpg`，若该图摄于环视结束后，过程图保存在 `scan-0008/`。本地记录保留精确测量，模型收到定性描述。
 
 ## 离线验证
 

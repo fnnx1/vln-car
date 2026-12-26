@@ -204,10 +204,11 @@ def local_proxy(enabled, config, token):
         return
     env = dict(os.environ, VLN_PROXY_TOKEN=token, VLN_PROXY_CONFIG=str(config))
     runs = ROOT / "runs"
-    runs.mkdir(exist_ok=True)
+    logs = runs / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
     wrapper = runs / "geometry/py"
     command = ["bash", "py"] if wrapper.is_file() else [sys.executable]
-    with open(runs / "proxy.log", "ab") as log:
+    with open(logs / "proxy.log", "ab") as log:
         process = subprocess.Popen(
             [*command, str(ROOT / "agent/da3_proxy.py")],
             cwd=wrapper.parent if wrapper.is_file() else ROOT,
@@ -235,7 +236,7 @@ def local_proxy(enabled, config, token):
             time.sleep(0.1)
         else:
             raise SystemExit(
-                "Local proxy failed to start. Check port 8798 and runs/proxy.log"
+                "Local proxy failed to start. Check port 8798 and runs/logs/proxy.log"
             )
         yield url
     finally:

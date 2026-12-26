@@ -62,6 +62,7 @@ class RustMission(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name)
+        self.navigation = self.path / "runs/experiments/navigation"
         # Fail closed if the wrong endpoint or authorization header is used.
         curl = self.path / "curl"
         curl.write_text("""#!/usr/bin/python3
@@ -155,7 +156,7 @@ print('200',end='')
             json.loads(f.read_text()) for f in sorted(self.path.glob("*.request"))
         ]
         self.assertEqual(len(requests), len(answers))
-        for f in list((self.path / "runs").rglob("*.json*")) + list(
+        for f in list(self.navigation.rglob("*.json*")) + list(
             self.path.glob("*.request")
         ):
             self.assertNotIn("offline-expert", f.read_text())
@@ -520,7 +521,7 @@ print('200',end='')
         self.assertEqual([r["model"] for r in requests].count("gpt-6.3-astra"), 1)
         self.assertIs(requests[0]["stream"], False)
         expert, first, second = [r["messages"][1]["content"] for r in requests]
-        run = next((self.path / "runs").iterdir())
+        run = next(self.navigation.iterdir())
         current = (run / "0001.jpg").read_bytes()
         scan = run / "scan-0001"
         photos = self.labeled_photos(expert)
@@ -640,7 +641,7 @@ print('200',end='')
         self.frame.update(jpg=self.camera(90))
         state, _ = self.play([])
         self.assertIn("Stopped:", state["lines"][-1])
-        self.assertFalse(list((self.path / "runs").rglob("scan.json")))
+        self.assertFalse(list(self.navigation.rglob("scan.json")))
 
     def check_scan_delivery(self, scan_format):
         # Only the launch packet selects the format. Trigger a same-frame retry,
@@ -717,7 +718,7 @@ print('200',end='')
             report,
         )
 
-        run = next((self.path / "runs").iterdir())
+        run = next(self.navigation.iterdir())
         scan = run / "scan-0001"
         self.assertIn("Within 5 cm", (run / "history.jsonl").read_text())
         self.assertIn("Local waypoint reached", json.dumps(req[-1]))
@@ -780,7 +781,7 @@ print('200',end='')
         self.assertEqual(state["phase"], "Finished")
         self.assertIn("Stopped:", state["lines"][-1])
         self.assertFalse(list(self.path.glob("*.request")))
-        self.assertFalse(list((self.path / "runs").rglob("panorama.jpg")))
+        self.assertFalse(list(self.navigation.rglob("panorama.jpg")))
 
     def test_invalid_scan_format_never_commands_motion(self):
         packet = dict(self.frame, scanFirst=True, scanFormat="invalid", seq=1)
@@ -832,7 +833,7 @@ print('200',end='')
         )
         state, requests = self.play([EXPERT, bad, help_reply])
         self.assertIn("ask_user", state["lines"][-1])
-        scan = next((self.path / "runs").glob("*/scan-0001"))
+        scan = next(self.navigation.glob("*/scan-0001"))
         self.assertFalse((scan / "panorama.jpg").exists())
         self.assertFalse((scan / "scan.json").exists())
         meta = json.loads((scan / "partial.json").read_text())
@@ -862,4 +863,4 @@ print('200',end='')
         self.lose_overlap(mode="scan", infermeshKey="", expertKey=None)
         state, _ = self.play([])
         self.assertIn("Partial clockwise scan", state["lines"][-1])
-        self.assertTrue(list((self.path / "runs").rglob("partial.json")))
+        self.assertTrue(list(self.navigation.rglob("partial.json")))

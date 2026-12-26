@@ -18,6 +18,17 @@
 
 启用统一代理后，Agent 通过电脑访问云端模型。运行记录、本机配置和模型文件保存在 Git 忽略的 `runs/` 目录中。[复测记录](RESULTS.md)列出了测试条件和结果。
 
+## 本地运行目录
+
+从仓库根目录启动时，按以下位置查找记录。Rust Agent 和桌面运行器使用启动时的工作目录作为相对路径基准。
+
+- `runs/experiments/navigation/` 保存逐次导航。Rust 使用 `room-rust-*`，Python 对照使用 `room-<随机串>`。每次任务的原图、环视、历史和用量放在一起。
+- `runs/experiments/runtime/` 保存桌面合成场景。新记录使用 `runtime-*`，旧记录沿用 `tmp*`。
+- `runs/experiments/studies/<日期>-<主题>/` 保存专项实验。复测时新建子目录，记录代码版本、输入来源、运行命令、条件和结论。旧实验保留原目录名。
+- `runs/logs/` 保存服务日志，`runs/tmp/` 存放临时文件，`runs/archive/` 存放归档资料，`runs/review/` 留给个人复盘。
+
+代理继续读取 `runs/proxy-config.json`。格式化工具、Qwen Drive 和几何模型分别沿用 `runs/format/`、`runs/drive/`、`runs/geometry/`。与模型环境混放的历史测评仍在原处。旧路径可查本机迁移清单 `runs/archive/paths.tsv`。
+
 ## 代码格式化
 
 在仓库根目录运行。需要 Git、GNU Make、带 venv 的 Python 3、Node.js 和 npm、带 rustfmt 的 Rust，以及 PATH 中的 `verible-verilog-format`。CI 使用的版本见[格式检查工作流](.github/workflows/format.yml)。
@@ -46,7 +57,7 @@ python3 -m agent.runtime --clear         # 离线正常通道
 python3 -m agent.runtime --cloud         # InferMesh，可加 --executor qwen 或 --clear
 ```
 
-[运行器](agent/runtime.py) 仅在 --cloud 时发送合成图与模拟上下文，使用 INFERMESH_API_KEY 或交互隐藏输入。最多 10 轮，每轮格式或权限错误可重试一次。runs/ 每次新建目录，按编号保存图片和追加式 history.jsonl，裁剪仅影响后续请求。ask_user 暂停并结束本次模拟。
+[运行器](agent/runtime.py) 仅在 --cloud 时发送合成图与模拟上下文，使用 INFERMESH_API_KEY 或交互隐藏输入。最多 10 轮，每轮格式或权限错误可重试一次。每次在 `runs/experiments/runtime/` 下新建目录，按编号保存图片和追加式 history.jsonl，裁剪仅影响后续请求。ask_user 暂停并结束本次模拟。
 
 每次决策后，history.jsonl 记录原始 usage 和单次 metrics，usage.json 更新累计统计（包括重试）。elapsed_ms 为决策调用耗时，缓存命中率按累计命中与未命中 Token 计算。InferMesh 费用以供应商账单为准，estimated_usd_range 保留为 null。
 
@@ -218,7 +229,7 @@ Qwen 保持原配置，无专家首轮及复核裁决开启思考，4096 tokens�
 
 本地 history.jsonl 的 frame 记录每段 move_to 的选点的百分比、图像像素和标定地面坐标，以及板端 ground_flow 累计估计（动作起始坐标系下前向/横向位移、转角、有效匹配数和失配数）。百分比原点在左上，x 向右、y 向下。光流复用已有双向 LK/RANSAC 结果，不增加一次图像遍历。估计会漂移，失配后覆盖可能不完整。独立旋转和纯观察明确缺测，光流本身不能证明实际车身运动、抵达、障碍接触或打滑。稀疏观测下不要求穷尽验证，模型可依据现有证据判断是否完成，并简要说明重要的不确定性。
 
-保持单窗口在前台，空格或 Stop 中止。页面失联超过 1 秒会清除待发指令并关闭当前 Agent，已发出的云端请求仍可能计费。任务不设调用轮次上限，持续调用会产生费用。每次请求按 user 和 assistant 交替发送本任务全部决策图片、运动事件和通过校验的模型回复。主动分析请求保留在对话中，内部思考和被拒绝的回复不进入历史。选点标记副本随结果追加，原图和已发送的对话前缀保持不变。新任务独立建档，长任务可能超出 API 请求或上下文限制，结束后可从当前位置继续新任务，或先重置场景。车载回放只保留在当前页面，刷新会丢失。逐轮 JPEG、history.jsonl 和 usage.json 保存在 `runs/room-rust-*/`。usage.json 按模型记录调用次数、耗时和可用的用量。finish 是模型的判断，需独立核对终点。
+保持单窗口在前台，空格或 Stop 中止。页面失联超过 1 秒会清除待发指令并关闭当前 Agent，已发出的云端请求仍可能计费。任务不设调用轮次上限，持续调用会产生费用。每次请求按 user 和 assistant 交替发送本任务全部决策图片、运动事件和通过校验的模型回复。主动分析请求保留在对话中，内部思考和被拒绝的回复不进入历史。选点标记副本随结果追加，原图和已发送的对话前缀保持不变。新任务独立建档，长任务可能超出 API 请求或上下文限制，结束后可从当前位置继续新任务，或先重置场景。车载回放只保留在当前页面，刷新会丢失。逐轮 JPEG、history.jsonl 和 usage.json 保存在 `runs/experiments/navigation/room-rust-*/`。usage.json 按模型记录调用次数、耗时和可用的用量。finish 是模型的判断，需独立核对终点。
 
 三维模拟中，Agent 将合并后的最新计划（global_plan、current_state、remaining_plan）附在下一轮请求末尾，允许根据新图自主重规划，用户任务和原始事件保持不变。可用 rotate_left / rotate_right 分步原地观察，也可在可见通路上选点换视角。旋转幅度由 VLM 通过 duration_ms 指定（整数 300–1800 毫秒），按时间限制授权，实际角度未知，每次停车复看消耗一轮决策。
 
@@ -235,7 +246,7 @@ progress 提示是否反复转向或停滞、上次选点结果和疑似重复�
 本机已部署的实验环境位于忽略目录 `runs/drive/`，不随 Git 分发。在仓库根目录可运行以下命令，问题后可附多张本地图片。仅调用官方 4B 视觉问答，无运动接口。见[配置与对照](RESULTS.md#qwen-drive-本地固定回放)。
 
 ```sh
-runs/drive/env/bin/python runs/drive/ask.py 'Where is the open doorway?' runs/scan-ab-20261224/0/01.jpg
+runs/drive/env/bin/python runs/drive/ask.py 'Where is the open doorway?' runs/experiments/studies/scan-ab-20261224/0/01.jpg
 ```
 
 ## DA3 电脑代理

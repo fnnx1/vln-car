@@ -257,7 +257,7 @@ def scripted(ctx, images):
 
 def run(root, decide, weak=True, limit=10):
     root.mkdir(parents=True, exist_ok=True)
-    folder = Path(tempfile.mkdtemp(dir=root))
+    folder = Path(tempfile.mkdtemp(prefix="runtime-", dir=root))
     print(folder)
 
     def log(kind, **data):
@@ -393,4 +393,4 @@ if __name__ == "__main__":
             "InferMesh API key (hidden) "
         )
         decide = lambda ctx, images: cloud(key, ctx, images, executor=args.executor)
-    print(run(Path("runs"), decide, weak=not args.clear))
+    print(run(Path("runs/experiments/runtime"), decide, weak=not args.clear))
