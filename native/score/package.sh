@@ -17,6 +17,9 @@ for f in native/score/{pipe.v,build.tcl} native/pl/vision.v vision/pl/build.tcl;
 test "$out/score.bin" -nt "$out/vision.bit"
 dir=$(mktemp -d "$out/bundle.XXXXXXXX")
 cp native/board.sh "$out"/{replay,corners,score.bin} target/record/[0-9]*.jpg "$dir"
-(cd "$dir"; sha256sum board.sh replay corners score.bin [0-9]*.jpg > SHA256SUMS)
+(
+  cd "$dir"
+  sha256sum board.sh replay corners score.bin [0-9]*.jpg > SHA256SUMS
+)
 tar czf "$dir.tar.gz" -C "$dir" .
 echo "$dir.tar.gz"

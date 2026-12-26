@@ -60,6 +60,10 @@
 
 新增协议、接线、标定或实测结论时，同步更新本文摘要和相关专项文档。注明来源、固件、条件与单位，区分手册、代码、实测和推断。发生冲突时保留差异及复验方法。README 维护操作入口，专项文档保存原始依据和详细步骤。不要把临时现场状态、私人画面或一次性授权写成长期规则。
 
+## 代码格式化
+
+遵循[格式化工作流](README.md#代码格式化)。使用 `make fmt` 调用各语言工具，提交前运行 `make fmt-check`。保留已有工作区改动，格式化与业务重构分开提交。静态检查与结构调整见[代码质量待办](TODO.md)。
+
 ## Git 提交格式
 
 所有新提交（含命令行和 Agent 生成的提交）统一使用 [redjue.git-commit-plugin](https://marketplace.visualstudio.com/items?itemName=redjue.git-commit-plugin) 1.5.0 默认 Angular 模板，开启图标。根提交使用 `🎉 init(repo): initialize project`。

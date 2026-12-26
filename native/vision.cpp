@@ -63,7 +63,8 @@ extern "C" int decode(unsigned char *jpg, int len, unsigned char *dst) try {
 #ifndef BOARD
 // Keep the PL-compatible bottom strip at its original buffer indices.
 // Rust owns a zeroed 320x240 buffer. Only its final 180 rows contain pixels.
-extern "C" int decode_room(unsigned char *jpg, int len, unsigned char *dst) try {
+extern "C" int decode_room(unsigned char *jpg, int len,
+                           unsigned char *dst) try {
   auto im = imdecode(Mat(1, len, CV_8U, jpg), IMREAD_REDUCED_GRAYSCALE_2);
   if (im.size() != Size(320, 180))
     return -1;
@@ -278,8 +279,8 @@ static int match_ground(Mat a, Mat b, const Points &p, int mode, double *pos,
 // 3 = PL with exact word comparison. No fallback on device failure.
 // Output: updated target followed by the accepted ground transform c,s,x,y.
 extern "C" int track_ground_flow(unsigned char *prev, unsigned char *cur,
-                            double *pos, int *mode, int backend,
-                            double hint) try {
+                                 double *pos, int *mode, int backend,
+                                 double hint) try {
   Mat a = gray(prev), b = gray(cur), s;
   if (backend)
     s = score(a, backend);
@@ -289,8 +290,8 @@ extern "C" int track_ground_flow(unsigned char *prev, unsigned char *cur,
   // A blocked wheel or a braking frame can invalidate the extrapolation.
   // Prefer zero displacement when the ground strip is essentially unchanged.
   const Rect strip(6, 156, 290, 82);
-  const bool predict = hint >= 0.8 &&
-      norm(a(strip), b(strip), NORM_L1) > 2.0 * strip.area();
+  const bool predict =
+      hint >= 0.8 && norm(a(strip), b(strip), NORM_L1) > 2.0 * strip.area();
   Points points[2];
   double best[6] = {};
   int support = 0;

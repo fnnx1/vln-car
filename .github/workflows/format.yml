@@ -1,0 +1,28 @@
+name: Format
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install rustfmt
+        run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt
+      - name: Install Verible
+        run: |
+          version=v0.0-4318-g18044dc8
+          curl -fsSL --retry 3 "https://github.com/chipsalliance/verible/releases/download/$version/verible-$version-linux-static-x86_64.tar.gz" -o "$RUNNER_TEMP/verible.tar.gz"
+          echo "b8a949679a10ee2f469c2966e251ff9e39c738938897691e92cbdedc89f7e88d  $RUNNER_TEMP/verible.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/verible.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/verible-$version/bin" >> "$GITHUB_PATH"
+      - run: make fmt-install
+      - run: make fmt-check
+        env:
+          RUSTUP_TOOLCHAIN: 1.98.1

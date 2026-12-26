@@ -1,178 +1,533 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ground-point navigation | Z1</title>
-<style>
-*{box-sizing:border-box}body{background:#10191e;color:#eef4f5;font:16px system-ui;margin:4vw auto;max-width:1120px;padding:0 20px}
-header,section,nav{display:flex;align-items:center;gap:14px;flex-wrap:wrap;justify-content:space-between}
-h1{font-size:24px}small,p,label{color:#b0c3cc;line-height:1.6}main{display:grid;grid-template-columns:minmax(0,1fr) 305px;gap:24px}
-canvas{width:100%;display:block;border-radius:12px;background:#071116;cursor:crosshair}
-aside{background:#1b2a31;border-radius:14px;padding:18px}input{width:90px;color:white;background:#0f191e;border:1px solid #46616a;border-radius:7px;padding:8px}
-label{display:flex;justify-content:space-between;margin:9px 0}button{background:#94e7cb;border:0;padding:12px 16px;border-radius:9px;font-weight:bold;font-size:15px;cursor:pointer}
-button:disabled{opacity:.35}#halt{background:#ff987c}#hold{touch-action:none;user-select:none}strong,output{color:#94e7cb}output{font:22px monospace}nav{margin-top:18px}#note{color:#ffcf86;min-height:24px}
-@media(max-width:780px){main{display:block}aside{margin-top:14px}}
-</style>
-<header><h1>Ground-point navigation <small>PYNQ-Z1</small></h1><strong id="mode">Connecting...</strong></header>
-<main><article><canvas id="view" width="640" height="480"></canvas>
-<nav><output id="xy">No target selected</output><small id="age"></small></nav>
-<p id="note"></p><section><span id="status"></span><button id="hold" disabled>Hold to drive - H</button><button id="halt">Cancel / Stop</button></section>
-<nav><button id="left" disabled>Choose left turn</button><button id="right" disabled>Choose right turn</button>
-<button id="shot">Save view</button></nav>
-<nav><small id="count"></small><button id="download">Download survey ZIP</button><button id="clear">Clear</button></nav>
-<p>For a manual survey, save the starting view, choose a turn, then hold H. Releasing stops the robot. Wait at least half a second and visually check that it has settled before saving the next view. Keep overlap between views and judge manually whether a full turn is complete. Download before stopping the service.</p></article>
-<aside><b>Ground calibration - cm</b><p>Keep the near edge parallel to the robot. The origin is the midpoint of the front edge, with positive x to the right.</p>
-<label>Left-right width<input id="width" type="number" step="any"></label>
-<label>Front-back length<input id="depth" type="number" step="any"></label>
-<label>Near edge from robot<input id="near" type="number" step="any"></label>
-<label>Center lateral offset<input id="offset" type="number" step="any" value="0"></label>
-<nav><button id="cal">Freeze for calibration</button><button id="undo">Undo point</button></nav>
-<p>Click near-left, near-right, far-right, far-left, then the measured center. After calibration, select floor points inside the rectangle.</p>
-<small>Small references are for distance checks only. Straight targets need less than 6 cm lateral offset. There is no obstacle avoidance. Clear the route and be ready to cut motor power.</small></aside></main>
-<script>
-const el=id=>document.getElementById(id),v=el('view'),ctx=v.getContext('2d'),names=['near-left','near-right','far-right','far-left','center']
-let state,img,pts=null,cal,holding=false,timer,okAt=0,busy=false
-const note=t=>el('note').textContent=t
-async function send(op,extra={}){
- const res=await fetch('/',{method:'POST',headers:{'X-Key':'__TOKEN__'},body:JSON.stringify({op,seq:state?.seq,id:state?.id,...extra}),signal:AbortSignal.timeout(900)})
- const r=await res.json();if(r.error)throw Error(r.error)
-}
-function draw(){
- ctx.save();ctx.translate(640,480);ctx.rotate(Math.PI);ctx.drawImage(img,0,0);ctx.restore()
- const guide=!pts&&state.guide
- if(guide){
-  ctx.save()
-  ctx.lineWidth=2
-  for(const [points,color] of [[guide.zone,'#80ffda'],[guide.straight,'#ffffff']]){
-   ctx.beginPath();points.forEach(([x,y])=>ctx.lineTo(x,y));ctx.closePath()
-   ctx.fillStyle=color+'18';ctx.fill();ctx.strokeStyle=color;ctx.stroke()
-   ctx.setLineDash([7,6])
-  }
-  ctx.restore()
- }
- const p=guide?[]:pts||state.poly||[]
- ctx.lineWidth=2;ctx.strokeStyle='#80ffda';ctx.fillStyle='#80ffda'
- ctx.beginPath();p.slice(0,4).forEach(([x,y])=>ctx.lineTo(x,y));if(p.length>=4)ctx.closePath();ctx.stroke()
- for(const [x,y] of p){ctx.beginPath();ctx.arc(x,y,4,0,7);ctx.fill()}
- if(!pts&&state.dot){ctx.strokeStyle='#ffb332';ctx.lineWidth=4;ctx.beginPath();ctx.arc(...state.dot,10,0,7);ctx.stroke()}
- if(pts)note('Calibration point '+(pts.length+1)+' - '+(names[pts.length]||'calculating'))
-}
-async function refresh(){
- try{
- if(!pts){
- const s=await (await fetch('/frame',{signal:AbortSignal.timeout(1500)})).json()
- const im=new Image();im.src='data:image/jpeg;base64,'+s.jpg;await im.decode()
- if(!pts){
- state=s;img=im;okAt=performance.now();draw()
- if(s.guide&&el('cal'))document.querySelector('aside').innerHTML='<b>Live robot - floor-point navigation</b><p>The full area below the green line is selectable, up to '+s.guide.far+' cm ahead. Move straight inside the dashed white corridor. Turn to align first outside it, then wait for the robot to settle.</p><p>After selecting a point, hold H or the execute button. Release or press Space to stop. Turning may shift the chassis.</p><p>Select level floor only. Distant and edge areas are extrapolated and less accurate. There is no obstacle avoidance; leave room for turns and straight motion.</p>'
- if(s.fixed&&!s.live&&el('cal'))document.querySelector('aside').innerHTML='<b>Fixed calibration - iPad mini 6</b><p>Near edge 35 cm, far edge 54.54 cm. The tablet can be removed if camera position and angle stay unchanged.</p><p>Click the floor to estimate distance. The origin is the midpoint of the front edge. Values outside the green region are extrapolated. Re-select after moving the robot.</p><small>Tablet thickness, lens distortion and uneven floor add error. Distance preview only; motors disabled.</small>'
- el('mode').textContent=s.live?'Live mode':'Preview only - motors disabled'
- el('age').textContent='Board frame age '+s.age+' ms | '+s.mode+' inliers '+s.valid
- el('status').textContent=s.msg+' | '+s.steps+' updates'
- el('xy').textContent=s.xy?(s.xy[0]<0?'Left ':'Right ')+Math.abs(s.xy[0]).toFixed(1)+' | Forward '+s.xy[1].toFixed(1)+' cm':'No target selected'
- el('left').disabled=el('right').disabled=!s.live||holding
- el('shot').disabled=holding
- el('download').disabled=el('clear').disabled=holding||!s.views
- el('count').textContent=s.views+' / 24 saved views'
- if(s.turn)el('xy').textContent=s.turn==='l'?'Manual left turn':'Manual right turn'
- el('hold').disabled=!(s.live&&(s.turn||(s.ready&&s.xy&&(s.valid>=8||holding))))
- if(!s.xy&&!s.turn&&holding){resetHold();note('Board stopped: '+s.msg)}
- }}
- }catch(e){el('mode').textContent='Camera disconnected';if(holding)release('Camera disconnected; cancelled')}
- setTimeout(refresh,55)
-}
-const hold=el('hold')
-let active=null
-function resetHold(){
- holding=false;active=null;clearInterval(timer)
- hold.textContent='Hold to drive - H'
- hold.style.background=''
-}
-function release(reason='Released; cancelling motion'){
- resetHold()
- note(reason)
- send('stop').catch(()=>note(reason+' | stop was not acknowledged'))
-}
-function startHold(source){
- if(holding||pts||busy||hold.disabled||!state?.live||(!state.xy&&!state.turn)||document.hidden)return
- const session={source,id:state.id,pending:false,acks:0}
- active=session;holding=true
- hold.style.background='#ffbe65';hold.textContent='Pressed'
- note('Hold detected; waiting for board acknowledgement')
- const beat=async()=>{
-  if(active!==session)return
-  if(state.id!==session.id||(!state.xy&&!state.turn))return release('Target changed')
-  if(performance.now()-okAt>350)return release('No new frame for 350 ms; cancelled')
-  if(session.pending)return
-  session.pending=true
-  try{
-   const tick=await (await fetch('/tick',{cache:'no-store',signal:AbortSignal.timeout(280)})).json()
-   if(active!==session)return
-   if(tick.id!==session.id)return release('Target became invalid')
-   if(performance.now()-okAt>350)return release('Camera stream stopped')
-   await send('hold',tick)
-   if(active!==session)return
-   hold.textContent='Holding - '+(++session.acks)
-   note('Board acknowledged hold; release to stop')
-  }catch(e){if(active===session)release('Authorization failed: '+e.message)}
-  finally{session.pending=false}
- }
- timer=setInterval(beat,110);beat()
-}
-hold.onpointerdown=e=>{
- if(e.button!==0||!e.isPrimary)return
- e.preventDefault()
- try{hold.setPointerCapture(e.pointerId)}catch{note('Could not capture pointer; hold H instead');return}
- startHold(e.pointerId)
-}
-hold.oncontextmenu=e=>e.preventDefault()
-for(const ev of ['pointerup','pointercancel','lostpointercapture']){
- window.addEventListener(ev,e=>{
-  if(active?.source===e.pointerId)release(ev==='pointerup'?'Released':'Pointer interrupted; cancelled')
- },true)
-}
-window.addEventListener('pointermove',e=>{
- if(active?.source===e.pointerId&&!(e.buttons&1))release()
-},true)
-window.addEventListener('keydown',e=>{
- if(e.code==='KeyH'&&!e.repeat&&!e.altKey&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&e.target.tagName!=='INPUT'){
-  e.preventDefault();startHold('H')
- }
-})
-window.addEventListener('keyup',e=>{if(e.code==='KeyH'&&active?.source==='H')release()})
-for(const ev of ['blur','pagehide'])window.addEventListener(ev,()=>{if(holding)release('Page lost focus; cancelled')})
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&holding)release('Page hidden; cancelled')})
-el('cal').onclick=()=>{
- if(!img)return
- release();cal={}
- for(const k of ['width','depth','near','offset']){if(el(k).value==='')return note('Enter all four dimensions');cal[k]=Number(el(k).value)}
- pts=[];el('hold').disabled=true;draw()
-}
-el('undo').onclick=()=>{if(pts){pts.pop();draw()}}
-v.onclick=async e=>{
- if(!state||holding||busy)return
- const r=v.getBoundingClientRect(),p=[640*(e.clientX-r.left)/r.width,480*(e.clientY-r.top)/r.height]
- busy=true
- try{
- if(pts){pts.push(p);draw();if(pts.length===5){await send('cal',{cal:{...cal,points:pts}});pts=null;note('Calibrated; click ground inside the rectangle')}}
- else{await send('target',{p});note('')}
- }catch(e){note(e.message);pts=null}finally{busy=false}
-}
-el('halt').onclick=()=>{pts=null;release();note('Cancelled')}
-window.onkeydown=e=>{if(e.key==='Escape'||e.key===' ')el('halt').click()}
-async function action(op,extra={}){
- if(holding||busy||!state||pts)return
- busy=true
- try{await send(op,extra);note(op==='turn'?'Confirm the direction, then hold H to start':'View list updated')}catch(e){note(e.message)}finally{busy=false}
-}
-el('left').onclick=()=>action('turn',{dir:'l'})
-el('right').onclick=()=>action('turn',{dir:'r'})
-el('shot').onclick=()=>action('view')
-el('clear').onclick=()=>{if(confirm('Clear all views saved on the board?'))action('clear')}
-el('download').onclick=async()=>{
- if(holding||!state?.views)return note('Stop and save at least one view first')
- const res=await fetch('/views.zip',{headers:{'X-Key':'__TOKEN__'}})
- if(!res.ok)return note('Download failed; refresh the page')
- const a=document.createElement('a')
- a.href=URL.createObjectURL(await res.blob());a.download='views.zip';a.click()
- setTimeout(()=>URL.revokeObjectURL(a.href),5000)
-}
-refresh()
-</script></html>
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>Ground-point navigation | Z1</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #10191e;
+      color: #eef4f5;
+      font: 16px system-ui;
+      margin: 4vw auto;
+      max-width: 1120px;
+      padding: 0 20px;
+    }
+    header,
+    section,
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      justify-content: space-between;
+    }
+    h1 {
+      font-size: 24px;
+    }
+    small,
+    p,
+    label {
+      color: #b0c3cc;
+      line-height: 1.6;
+    }
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 305px;
+      gap: 24px;
+    }
+    canvas {
+      width: 100%;
+      display: block;
+      border-radius: 12px;
+      background: #071116;
+      cursor: crosshair;
+    }
+    aside {
+      background: #1b2a31;
+      border-radius: 14px;
+      padding: 18px;
+    }
+    input {
+      width: 90px;
+      color: white;
+      background: #0f191e;
+      border: 1px solid #46616a;
+      border-radius: 7px;
+      padding: 8px;
+    }
+    label {
+      display: flex;
+      justify-content: space-between;
+      margin: 9px 0;
+    }
+    button {
+      background: #94e7cb;
+      border: 0;
+      padding: 12px 16px;
+      border-radius: 9px;
+      font-weight: bold;
+      font-size: 15px;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.35;
+    }
+    #halt {
+      background: #ff987c;
+    }
+    #hold {
+      touch-action: none;
+      user-select: none;
+    }
+    strong,
+    output {
+      color: #94e7cb;
+    }
+    output {
+      font: 22px monospace;
+    }
+    nav {
+      margin-top: 18px;
+    }
+    #note {
+      color: #ffcf86;
+      min-height: 24px;
+    }
+    @media (max-width: 780px) {
+      main {
+        display: block;
+      }
+      aside {
+        margin-top: 14px;
+      }
+    }
+  </style>
+  <header>
+    <h1>Ground-point navigation <small>PYNQ-Z1</small></h1>
+    <strong id="mode">Connecting...</strong>
+  </header>
+  <main>
+    <article>
+      <canvas id="view" width="640" height="480"></canvas>
+      <nav>
+        <output id="xy">No target selected</output><small id="age"></small>
+      </nav>
+      <p id="note"></p>
+      <section>
+        <span id="status"></span
+        ><button id="hold" disabled>Hold to drive - H</button
+        ><button id="halt">Cancel / Stop</button>
+      </section>
+      <nav>
+        <button id="left" disabled>Choose left turn</button
+        ><button id="right" disabled>Choose right turn</button>
+        <button id="shot">Save view</button>
+      </nav>
+      <nav>
+        <small id="count"></small
+        ><button id="download">Download survey ZIP</button
+        ><button id="clear">Clear</button>
+      </nav>
+      <p>
+        For a manual survey, save the starting view, choose a turn, then hold H.
+        Releasing stops the robot. Wait at least half a second and visually
+        check that it has settled before saving the next view. Keep overlap
+        between views and judge manually whether a full turn is complete.
+        Download before stopping the service.
+      </p>
+    </article>
+    <aside>
+      <b>Ground calibration - cm</b>
+      <p>
+        Keep the near edge parallel to the robot. The origin is the midpoint of
+        the front edge, with positive x to the right.
+      </p>
+      <label
+        >Left-right width<input id="width" type="number" step="any"
+      /></label>
+      <label
+        >Front-back length<input id="depth" type="number" step="any"
+      /></label>
+      <label
+        >Near edge from robot<input id="near" type="number" step="any"
+      /></label>
+      <label
+        >Center lateral offset<input
+          id="offset"
+          type="number"
+          step="any"
+          value="0"
+      /></label>
+      <nav>
+        <button id="cal">Freeze for calibration</button
+        ><button id="undo">Undo point</button>
+      </nav>
+      <p>
+        Click near-left, near-right, far-right, far-left, then the measured
+        center. After calibration, select floor points inside the rectangle.
+      </p>
+      <small
+        >Small references are for distance checks only. Straight targets need
+        less than 6 cm lateral offset. There is no obstacle avoidance. Clear the
+        route and be ready to cut motor power.</small
+      >
+    </aside>
+  </main>
+  <script>
+    const el = (id) => document.getElementById(id),
+      v = el("view"),
+      ctx = v.getContext("2d"),
+      names = ["near-left", "near-right", "far-right", "far-left", "center"];
+    let state,
+      img,
+      pts = null,
+      cal,
+      holding = false,
+      timer,
+      okAt = 0,
+      busy = false;
+    const note = (t) => (el("note").textContent = t);
+    async function send(op, extra = {}) {
+      const res = await fetch("/", {
+        method: "POST",
+        headers: { "X-Key": "__TOKEN__" },
+        body: JSON.stringify({ op, seq: state?.seq, id: state?.id, ...extra }),
+        signal: AbortSignal.timeout(900),
+      });
+      const r = await res.json();
+      if (r.error) throw Error(r.error);
+    }
+    function draw() {
+      ctx.save();
+      ctx.translate(640, 480);
+      ctx.rotate(Math.PI);
+      ctx.drawImage(img, 0, 0);
+      ctx.restore();
+      const guide = !pts && state.guide;
+      if (guide) {
+        ctx.save();
+        ctx.lineWidth = 2;
+        for (const [points, color] of [
+          [guide.zone, "#80ffda"],
+          [guide.straight, "#ffffff"],
+        ]) {
+          ctx.beginPath();
+          points.forEach(([x, y]) => ctx.lineTo(x, y));
+          ctx.closePath();
+          ctx.fillStyle = color + "18";
+          ctx.fill();
+          ctx.strokeStyle = color;
+          ctx.stroke();
+          ctx.setLineDash([7, 6]);
+        }
+        ctx.restore();
+      }
+      const p = guide ? [] : pts || state.poly || [];
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#80ffda";
+      ctx.fillStyle = "#80ffda";
+      ctx.beginPath();
+      p.slice(0, 4).forEach(([x, y]) => ctx.lineTo(x, y));
+      if (p.length >= 4) ctx.closePath();
+      ctx.stroke();
+      for (const [x, y] of p) {
+        ctx.beginPath();
+        ctx.arc(x, y, 4, 0, 7);
+        ctx.fill();
+      }
+      if (!pts && state.dot) {
+        ctx.strokeStyle = "#ffb332";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(...state.dot, 10, 0, 7);
+        ctx.stroke();
+      }
+      if (pts)
+        note(
+          "Calibration point " +
+            (pts.length + 1) +
+            " - " +
+            (names[pts.length] || "calculating"),
+        );
+    }
+    async function refresh() {
+      try {
+        if (!pts) {
+          const s = await (
+            await fetch("/frame", { signal: AbortSignal.timeout(1500) })
+          ).json();
+          const im = new Image();
+          im.src = "data:image/jpeg;base64," + s.jpg;
+          await im.decode();
+          if (!pts) {
+            state = s;
+            img = im;
+            okAt = performance.now();
+            draw();
+            if (s.guide && el("cal"))
+              document.querySelector("aside").innerHTML =
+                "<b>Live robot - floor-point navigation</b><p>The full area below the green line is selectable, up to " +
+                s.guide.far +
+                " cm ahead. Move straight inside the dashed white corridor. Turn to align first outside it, then wait for the robot to settle.</p><p>After selecting a point, hold H or the execute button. Release or press Space to stop. Turning may shift the chassis.</p><p>Select level floor only. Distant and edge areas are extrapolated and less accurate. There is no obstacle avoidance; leave room for turns and straight motion.</p>";
+            if (s.fixed && !s.live && el("cal"))
+              document.querySelector("aside").innerHTML =
+                "<b>Fixed calibration - iPad mini 6</b><p>Near edge 35 cm, far edge 54.54 cm. The tablet can be removed if camera position and angle stay unchanged.</p><p>Click the floor to estimate distance. The origin is the midpoint of the front edge. Values outside the green region are extrapolated. Re-select after moving the robot.</p><small>Tablet thickness, lens distortion and uneven floor add error. Distance preview only; motors disabled.</small>";
+            el("mode").textContent = s.live
+              ? "Live mode"
+              : "Preview only - motors disabled";
+            el("age").textContent =
+              "Board frame age " +
+              s.age +
+              " ms | " +
+              s.mode +
+              " inliers " +
+              s.valid;
+            el("status").textContent = s.msg + " | " + s.steps + " updates";
+            el("xy").textContent = s.xy
+              ? (s.xy[0] < 0 ? "Left " : "Right ") +
+                Math.abs(s.xy[0]).toFixed(1) +
+                " | Forward " +
+                s.xy[1].toFixed(1) +
+                " cm"
+              : "No target selected";
+            el("left").disabled = el("right").disabled = !s.live || holding;
+            el("shot").disabled = holding;
+            el("download").disabled = el("clear").disabled =
+              holding || !s.views;
+            el("count").textContent = s.views + " / 24 saved views";
+            if (s.turn)
+              el("xy").textContent =
+                s.turn === "l" ? "Manual left turn" : "Manual right turn";
+            el("hold").disabled = !(
+              s.live &&
+              (s.turn || (s.ready && s.xy && (s.valid >= 8 || holding)))
+            );
+            if (!s.xy && !s.turn && holding) {
+              resetHold();
+              note("Board stopped: " + s.msg);
+            }
+          }
+        }
+      } catch (e) {
+        el("mode").textContent = "Camera disconnected";
+        if (holding) release("Camera disconnected; cancelled");
+      }
+      setTimeout(refresh, 55);
+    }
+    const hold = el("hold");
+    let active = null;
+    function resetHold() {
+      holding = false;
+      active = null;
+      clearInterval(timer);
+      hold.textContent = "Hold to drive - H";
+      hold.style.background = "";
+    }
+    function release(reason = "Released; cancelling motion") {
+      resetHold();
+      note(reason);
+      send("stop").catch(() => note(reason + " | stop was not acknowledged"));
+    }
+    function startHold(source) {
+      if (
+        holding ||
+        pts ||
+        busy ||
+        hold.disabled ||
+        !state?.live ||
+        (!state.xy && !state.turn) ||
+        document.hidden
+      )
+        return;
+      const session = { source, id: state.id, pending: false, acks: 0 };
+      active = session;
+      holding = true;
+      hold.style.background = "#ffbe65";
+      hold.textContent = "Pressed";
+      note("Hold detected; waiting for board acknowledgement");
+      const beat = async () => {
+        if (active !== session) return;
+        if (state.id !== session.id || (!state.xy && !state.turn))
+          return release("Target changed");
+        if (performance.now() - okAt > 350)
+          return release("No new frame for 350 ms; cancelled");
+        if (session.pending) return;
+        session.pending = true;
+        try {
+          const tick = await (
+            await fetch("/tick", {
+              cache: "no-store",
+              signal: AbortSignal.timeout(280),
+            })
+          ).json();
+          if (active !== session) return;
+          if (tick.id !== session.id) return release("Target became invalid");
+          if (performance.now() - okAt > 350)
+            return release("Camera stream stopped");
+          await send("hold", tick);
+          if (active !== session) return;
+          hold.textContent = "Holding - " + ++session.acks;
+          note("Board acknowledged hold; release to stop");
+        } catch (e) {
+          if (active === session) release("Authorization failed: " + e.message);
+        } finally {
+          session.pending = false;
+        }
+      };
+      timer = setInterval(beat, 110);
+      beat();
+    }
+    hold.onpointerdown = (e) => {
+      if (e.button !== 0 || !e.isPrimary) return;
+      e.preventDefault();
+      try {
+        hold.setPointerCapture(e.pointerId);
+      } catch {
+        note("Could not capture pointer; hold H instead");
+        return;
+      }
+      startHold(e.pointerId);
+    };
+    hold.oncontextmenu = (e) => e.preventDefault();
+    for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      window.addEventListener(
+        ev,
+        (e) => {
+          if (active?.source === e.pointerId)
+            release(
+              ev === "pointerup"
+                ? "Released"
+                : "Pointer interrupted; cancelled",
+            );
+        },
+        true,
+      );
+    }
+    window.addEventListener(
+      "pointermove",
+      (e) => {
+        if (active?.source === e.pointerId && !(e.buttons & 1)) release();
+      },
+      true,
+    );
+    window.addEventListener("keydown", (e) => {
+      if (
+        e.code === "KeyH" &&
+        !e.repeat &&
+        !e.altKey &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        e.target.tagName !== "INPUT"
+      ) {
+        e.preventDefault();
+        startHold("H");
+      }
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.code === "KeyH" && active?.source === "H") release();
+    });
+    for (const ev of ["blur", "pagehide"])
+      window.addEventListener(ev, () => {
+        if (holding) release("Page lost focus; cancelled");
+      });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && holding) release("Page hidden; cancelled");
+    });
+    el("cal").onclick = () => {
+      if (!img) return;
+      release();
+      cal = {};
+      for (const k of ["width", "depth", "near", "offset"]) {
+        if (el(k).value === "") return note("Enter all four dimensions");
+        cal[k] = Number(el(k).value);
+      }
+      pts = [];
+      el("hold").disabled = true;
+      draw();
+    };
+    el("undo").onclick = () => {
+      if (pts) {
+        pts.pop();
+        draw();
+      }
+    };
+    v.onclick = async (e) => {
+      if (!state || holding || busy) return;
+      const r = v.getBoundingClientRect(),
+        p = [
+          (640 * (e.clientX - r.left)) / r.width,
+          (480 * (e.clientY - r.top)) / r.height,
+        ];
+      busy = true;
+      try {
+        if (pts) {
+          pts.push(p);
+          draw();
+          if (pts.length === 5) {
+            await send("cal", { cal: { ...cal, points: pts } });
+            pts = null;
+            note("Calibrated; click ground inside the rectangle");
+          }
+        } else {
+          await send("target", { p });
+          note("");
+        }
+      } catch (e) {
+        note(e.message);
+        pts = null;
+      } finally {
+        busy = false;
+      }
+    };
+    el("halt").onclick = () => {
+      pts = null;
+      release();
+      note("Cancelled");
+    };
+    window.onkeydown = (e) => {
+      if (e.key === "Escape" || e.key === " ") el("halt").click();
+    };
+    async function action(op, extra = {}) {
+      if (holding || busy || !state || pts) return;
+      busy = true;
+      try {
+        await send(op, extra);
+        note(
+          op === "turn"
+            ? "Confirm the direction, then hold H to start"
+            : "View list updated",
+        );
+      } catch (e) {
+        note(e.message);
+      } finally {
+        busy = false;
+      }
+    }
+    el("left").onclick = () => action("turn", { dir: "l" });
+    el("right").onclick = () => action("turn", { dir: "r" });
+    el("shot").onclick = () => action("view");
+    el("clear").onclick = () => {
+      if (confirm("Clear all views saved on the board?")) action("clear");
+    };
+    el("download").onclick = async () => {
+      if (holding || !state?.views)
+        return note("Stop and save at least one view first");
+      const res = await fetch("/views.zip", {
+        headers: { "X-Key": "__TOKEN__" },
+      });
+      if (!res.ok) return note("Download failed; refresh the page");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(await res.blob());
+      a.download = "views.zip";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    };
+    refresh();
+  </script>
+</html>

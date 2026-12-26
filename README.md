@@ -18,6 +18,20 @@
 
 启用统一代理后，Agent 通过电脑访问云端模型。运行记录、本机配置和模型文件保存在 Git 忽略的 `runs/` 目录中。[复测记录](RESULTS.md)列出了测试条件和结果。
 
+## 代码格式化
+
+在仓库根目录运行。需要 Git、GNU Make、带 venv 的 Python 3、Node.js 和 npm、带 rustfmt 的 Rust，以及 PATH 中的 `verible-verilog-format`。CI 使用的版本见[格式检查工作流](.github/workflows/format.yml)。
+
+```sh
+make fmt-install  # 首次使用或工具版本更新时安装到 runs/format/
+make fmt          # 就地格式化工作区源码
+make fmt-check    # 只检查，发现差异时返回非零状态
+```
+
+[格式化脚本](tools/format/check.py)按 Git 跟踪的 Cargo 清单运行 rustfmt，按跟踪文件列表对 Python 使用 Ruff，对 JavaScript、HTML 和 Shell 使用 Prettier，对 C/C++ 使用 clang-format。Verilog 使用 Verible。由于条件编译跨越语句块，[`vision.v`](native/pl/vision.v) 只用 clang-format 处理模块接口之后的代码，保留 Vivado 接口属性。
+
+新文件加入 Git 索引后再检查。命令读取工作区内容，格式化后需重新暂存相关改动。GitHub Actions 在推送和拉取请求时运行 `make fmt-check`。后续维护事项见[代码质量待办](TODO.md)。
+
 ## 三维寝室仿真
 
 默认任务是从蓝绿色寝室出门，沿走廊找到隔壁的橙黄色寝室，整车进入后在室内过道停车。手动模式使用[本地模拟器](http://127.0.0.1:8787/)，自动导航使用[带 Agent 的页面](http://127.0.0.1:8796/)。两种模式均使用伪串口。

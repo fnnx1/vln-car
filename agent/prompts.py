@@ -3,11 +3,15 @@
 import json
 from pathlib import Path
 
+
 def _prompt(name):
     prompt = Path(__file__).with_name(name + ".txt").read_text().strip()
-    for key, text in json.loads(Path(__file__).with_name("sim_geometry.json").read_text()).items():
+    for key, text in json.loads(
+        Path(__file__).with_name("sim_geometry.json").read_text()
+    ).items():
         prompt = prompt.replace("{" + key + "}", text)
     return prompt
+
 
 ROOM = _prompt("room")
 REVIEW = _prompt("review")
@@ -111,7 +115,9 @@ def model_event(event):
     if event.startswith("中止 · "):
         return "Aborted: " + event.removeprefix("中止 · ")
     if event.startswith("累计进度不足 · "):
-        return "Insufficient cumulative progress " + event.removeprefix("累计进度不足 · ")
+        return "Insufficient cumulative progress " + event.removeprefix(
+            "累计进度不足 · "
+        )
     if event.startswith("方向相反 · "):
         return "Motion opposite to target " + event.removeprefix("方向相反 · ")
     if event.startswith("重匹配失败 · "):
@@ -124,18 +130,26 @@ def model_event(event):
 def reminders(progress, event):
     notes = []
     if progress["consecutive_refreshes"] >= 2:
-        notes.append("Repeated refreshes cannot reveal a static blind spot. Identify what could "
-                     "change while waiting, or choose a safe new viewpoint or ask for help.")
+        notes.append(
+            "Repeated refreshes cannot reveal a static blind spot. Identify what could "
+            "change while waiting, or choose a safe new viewpoint or ask for help."
+        )
     if progress["stalled_moves"] == 1 and model_event(event).startswith(NO_PROGRESS):
-        notes.append("Possible stall. Check partial movement and clearance. If localized, prefer a short clear alternative. Retry the same path only once for plausible slip with verified clearance.")
+        notes.append(
+            "Possible stall. Check partial movement and clearance. If localized, prefer a short clear alternative. Retry the same path only once for plausible slip with verified clearance."
+        )
     if progress["stalled_moves"] >= 2:
-        notes.append("Compare the stalled approaches using fixed landmarks. If they targeted the same "
-                     "gap, changing coordinates alone is not a new route. Inspect a specific occlusion "
-                     "or find another clear approach. A stall does not prove collision.")
+        notes.append(
+            "Compare the stalled approaches using fixed landmarks. If they targeted the same "
+            "gap, changing coordinates alone is not a new route. Inspect a specific occlusion "
+            "or find another clear approach. A stall does not prove collision."
+        )
     if progress["consecutive_rotations"] >= 3 or progress["possible_view_revisit"]:
-        notes.append("Possible search loop. Carefully analyze the previous result before turning again. Similar views do not prove a pose or a full turn. "
-                     "Compare landmarks and stop repeating uninformative turns. Prefer a safe viewpoint "
-                     "change if available, or name the new evidence another turn would reveal.")
+        notes.append(
+            "Possible search loop. Carefully analyze the previous result before turning again. Similar views do not prove a pose or a full turn. "
+            "Compare landmarks and stop repeating uninformative turns. Prefer a safe viewpoint "
+            "change if available, or name the new evidence another turn would reveal."
+        )
     if model_event(event) == WAYPOINT:
         notes.append("Local waypoint only. Check the active task stage separately.")
     return notes

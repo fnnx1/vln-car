@@ -1,4 +1,5 @@
 """Offline tests for model inputs. No API key or simulator server required."""
+
 import base64
 import io
 import json
@@ -29,7 +30,9 @@ class PromptTests(unittest.TestCase):
 
     def test_pivot_and_passage_evidence(self):
         for prompt in (room.PROMPT, room.REVIEW):
-            self.assertIn("Prefer scan_clockwise for orientation when available", prompt)
+            self.assertIn(
+                "Prefer scan_clockwise for orientation when available", prompt
+            )
             self.assertIn("Missing depth is neutral", prompt)
             self.assertIn("Indirect visual evidence can establish it", prompt)
             self.assertIn("verified open floor", prompt)
@@ -38,11 +41,13 @@ class PromptTests(unittest.TestCase):
             self.assertIn("full sweep needs clearance all around", prompt)
 
     def test_goal_progress_and_handoff(self):
-        for phrase in ("Make concrete progress and verify the result",
-                       "useful remaining work is not blocked",
-                       "Preserve facts that are still true",
-                       "describe the concrete blocking condition and what you tried",
-                       "whole objective is achieved"):
+        for phrase in (
+            "Make concrete progress and verify the result",
+            "useful remaining work is not blocked",
+            "Preserve facts that are still true",
+            "describe the concrete blocking condition and what you tried",
+            "whole objective is achieved",
+        ):
             self.assertIn(phrase, room.PROMPT)
 
     def test_stall_and_recovery(self):
@@ -89,7 +94,9 @@ class PromptTests(unittest.TestCase):
         self.assertNotIn("finish", self.notes("move_to", WAYPOINT))
         self.assertEqual(runtime.REASONING_EFFORT, "high")
         self.assertEqual(runtime.MAX_OUTPUT_TOKENS, 32768)
-        self.assertEqual(model_event("累计进度不足"), "Insufficient cumulative progress")
+        self.assertEqual(
+            model_event("累计进度不足"), "Insufficient cumulative progress"
+        )
         self.assertEqual(model_event("任务开始"), "Task started")
         self.assertEqual(model_event("重新观察"), "Observation refresh")
         self.assertTrue(model_event("未知中文事件").isascii())
@@ -114,18 +121,34 @@ class PromptTests(unittest.TestCase):
 
     def test_prompt_example_and_required_state(self):
         example = room.REPLY_GUIDES["initial"]["example"]
-        ctx = dict(current_image_id=1, capabilities={"observe": True}, summary_required=True)
+        ctx = dict(
+            current_image_id=1, capabilities={"observe": True}, summary_required=True
+        )
         _, plan, model = room.validate_model_reply(example, ctx)
         with self.assertRaisesRegex(ValueError, "full_plan"):
             room.validate_model_reply(dict(example, full_plan=plan), ctx)
-        later = dict(current_image_id=2, plan=plan, state_update_required=True,
-                     capabilities={"observe": True, "finish": True, "request_analysis": True})
+        later = dict(
+            current_image_id=2,
+            plan=plan,
+            state_update_required=True,
+            capabilities={"observe": True, "finish": True, "request_analysis": True},
+        )
         with self.assertRaisesRegex(ValueError, "current_state"):
             room.validate_model_reply(dict(action=dict(type="observe")), later, model)
-        room.validate_model_reply(dict(action=dict(type="request_analysis"),
-                                       observation="Compare images 1 and 2."), later, model)
-        finish = dict(localized=True, action=dict(type="finish"), observation="Image 2 shows arrival.",
-                      plan_update=dict(current_state="At goal in image 2."))
+        room.validate_model_reply(
+            dict(
+                action=dict(type="request_analysis"),
+                observation="Compare images 1 and 2.",
+            ),
+            later,
+            model,
+        )
+        finish = dict(
+            localized=True,
+            action=dict(type="finish"),
+            observation="Image 2 shows arrival.",
+            plan_update=dict(current_state="At goal in image 2."),
+        )
         with self.assertRaisesRegex(ValueError, "remaining_plan"):
             room.validate_model_reply(finish, later, model)
         finish["plan_update"]["remaining_plan"] = "None"
@@ -134,11 +157,25 @@ class PromptTests(unittest.TestCase):
     def test_uncertain_position_and_safe_turn(self):
         first = room.REPLY_GUIDES["initial"]["example"]
         model = first["task_model"]
-        ctx = dict(current_image_id=2, plan=first["plan"], capabilities=dict(
-            move_to=True, rotate_right=room.TURN_MS, ask_user=True, finish=True, observe=True))
+        ctx = dict(
+            current_image_id=2,
+            plan=first["plan"],
+            capabilities=dict(
+                move_to=True,
+                rotate_right=room.TURN_MS,
+                ask_user=True,
+                finish=True,
+                observe=True,
+            ),
+        )
         move = dict(type="move_to", image_id=2, point_pct=[50, 70])
-        reply = dict(action=move, observation="Cannot see the shelf.",
-                     plan_update=dict(current_state="Shelf may be alongside.", remaining_plan="None"))
+        reply = dict(
+            action=move,
+            observation="Cannot see the shelf.",
+            plan_update=dict(
+                current_state="Shelf may be alongside.", remaining_plan="None"
+            ),
+        )
         for flag in (None, 0, "false", False):
             with self.assertRaises(ValueError):
                 room.validate_model_reply(dict(reply, localized=flag), ctx, model)
@@ -151,33 +188,59 @@ class PromptTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duration_ms"):
             room.validate_model_reply(reply, ctx, model)
         del reply["action"]["image_id"]
-        for missing in (None, {}, {"sides": "Clear floor."}, {"sides": "Clear", "rear": " "}):
+        for missing in (
+            None,
+            {},
+            {"sides": "Clear floor."},
+            {"sides": "Clear", "rear": " "},
+        ):
             with self.assertRaisesRegex(ValueError, "turn_clearance"):
-                room.validate_model_reply(dict(reply, turn_clearance=missing), ctx, model)
-        reply["turn_clearance"] = dict(sides="Image 2 shows a wide aisle.",
-                                       rear="Image 1 shows a clear approach.")
+                room.validate_model_reply(
+                    dict(reply, turn_clearance=missing), ctx, model
+                )
+        reply["turn_clearance"] = dict(
+            sides="Image 2 shows a wide aisle.", rear="Image 1 shows a clear approach."
+        )
         room.validate_model_reply(reply, ctx, model)
         with self.assertRaisesRegex(ValueError, "observation"):
             room.validate_model_reply(dict(action=reply["action"]), ctx, model)
         ctx.update(previously_uncertain=True, state_update_required=True)
         with self.assertRaises(ValueError):
             room.validate_model_reply(dict(action=move), ctx, model)
-        room.validate_model_reply(dict(action=move, localized=True,
-            observation="Image 2 shows the shelf on the right.",
-            plan_update=dict(current_state="Facing the aisle.")), ctx, model)
-        room.validate_model_reply(room.REPLY_GUIDES["review"]["example"],
-                                  dict(ctx, summary_required=True), model)
+        room.validate_model_reply(
+            dict(
+                action=move,
+                localized=True,
+                observation="Image 2 shows the shelf on the right.",
+                plan_update=dict(current_state="Facing the aisle."),
+            ),
+            ctx,
+            model,
+        )
+        room.validate_model_reply(
+            room.REPLY_GUIDES["review"]["example"],
+            dict(ctx, summary_required=True),
+            model,
+        )
 
     def test_simulated_floor_blind_zone(self):
-        camera = json.loads((Path(__file__).resolve().parents[1]/"sim/camera.json").read_text())
-        bottom = camera["pitch"] + math.atan(camera["imageHeight"] / (2 * camera["focal"]))
-        distance = camera["cameraAheadOfNose"] + camera["cameraHeight"] / math.tan(bottom)
+        camera = json.loads(
+            (Path(__file__).resolve().parents[1] / "sim/camera.json").read_text()
+        )
+        bottom = camera["pitch"] + math.atan(
+            camera["imageHeight"] / (2 * camera["focal"])
+        )
+        distance = camera["cameraAheadOfNose"] + camera["cameraHeight"] / math.tan(
+            bottom
+        )
         for prompt in (room.PROMPT, room.REVIEW):
-            self.assertNotIn(f"{distance*100:.1f} cm", prompt)
+            self.assertNotIn(f"{distance * 100:.1f} cm", prompt)
             self.assertIn("blind area", prompt)
             self.assertNotRegex(prompt, r"_cm|_deg|\d\s*(?:cm|m|deg(?:rees)?)\b")
             self.assertTrue(prompt.isascii())
-        self.assertIn("current_state", room.REPLY_GUIDES["review"]["example"]["plan_update"])
+        self.assertIn(
+            "current_state", room.REPLY_GUIDES["review"]["example"]["plan_update"]
+        )
 
     def test_room_rejects_array_plan(self):
         ctx = {
@@ -198,10 +261,15 @@ class PromptTests(unittest.TestCase):
         reply = {
             "localized": True,
             "observation": "The target is likely reached.",
-            "plan": dict(global_plan="Reach the box.", current_state="Likely at the goal.",
-                         remaining_plan="None"),
+            "plan": dict(
+                global_plan="Reach the box.",
+                current_state="Likely at the goal.",
+                remaining_plan="None",
+            ),
             "action": dict(type="finish"),
-            "task_model": {field: "English task fact" for field in room.TASK_MODEL_FIELDS},
+            "task_model": {
+                field: "English task fact" for field in room.TASK_MODEL_FIELDS
+            },
         }
         room.validate_model_reply(reply, ctx)
         invalid = dict(reply, observation="已到达")
@@ -214,11 +282,16 @@ class PromptTests(unittest.TestCase):
     def test_long_navigation_fields_survive_validation(self):
         self.assertNotRegex(room.PROMPT, r"\d+ words")
         text = "Landmark near the corridor. " * 30
-        reply = dict(localized=True, observation=text, action=dict(type="observe"),
-                     plan=dict(global_plan=text, current_state=text, remaining_plan=text),
-                     task_model={k: text for k in room.TASK_MODEL_FIELDS})
+        reply = dict(
+            localized=True,
+            observation=text,
+            action=dict(type="observe"),
+            plan=dict(global_plan=text, current_state=text, remaining_plan=text),
+            task_model={k: text for k in room.TASK_MODEL_FIELDS},
+        )
         _, route, model = room.validate_model_reply(
-            reply, dict(current_image_id=1, capabilities={"observe": True}))
+            reply, dict(current_image_id=1, capabilities={"observe": True})
+        )
         self.assertEqual(route["current_state"], text)
         self.assertEqual(model["goal"], text)
 
@@ -228,8 +301,10 @@ class PromptTests(unittest.TestCase):
         reply = dict(action=dict(type="observe"))
         self.assertEqual(room.validate_model_reply(reply, ctx, {})[1], route)
         reply.update(localized=True, plan_update=dict(current_state="There"))
-        self.assertEqual(room.validate_model_reply(reply, ctx, {})[1],
-                         dict(route, current_state="There"))
+        self.assertEqual(
+            room.validate_model_reply(reply, ctx, {})[1],
+            dict(route, current_state="There"),
+        )
         self.assertEqual(route["current_state"], "Here")
         for patch in ({}, {"unknown": "x"}, {"current_state": None}):
             with self.assertRaises(ValueError):
@@ -237,9 +312,15 @@ class PromptTests(unittest.TestCase):
 
     def test_missing_action_then_typographic_plan(self):
         ctx = dict(current_image_id=8, capabilities={"rotate_left": room.TURN_MS})
-        reply = dict(localized=False, observation="Robot’s view…", plan=dict(
-            global_plan="A → B", current_state="≈45° left — unclear",
-            remaining_plan="Inspect “B”"))
+        reply = dict(
+            localized=False,
+            observation="Robot’s view…",
+            plan=dict(
+                global_plan="A → B",
+                current_state="≈45° left — unclear",
+                remaining_plan="Inspect “B”",
+            ),
+        )
         with self.assertRaisesRegex(ValueError, "Missing action"):
             room.validate_model_reply(reply, ctx, {})
         reply["action"] = dict(type="rotate_left", duration_ms=450)
@@ -254,29 +335,48 @@ class PromptTests(unittest.TestCase):
     def test_web_statuses_and_logs_use_ascii_text(self):
         root = Path(__file__).resolve().parents[1]
         paths = (
-            "agent/room.py", "agent/runtime.py", "point/index.html", "point/server.py", "point/ground.py",
-            "point/survey.py", "sim/server.py", "sim/room.js",
-            "native/src/main.rs", "native/src/control.rs", "native/src/http.rs",
-            "native/src/sim.rs", "native/src/vision.rs",
+            "agent/room.py",
+            "agent/runtime.py",
+            "point/index.html",
+            "point/server.py",
+            "point/ground.py",
+            "point/survey.py",
+            "sim/server.py",
+            "sim/room.js",
+            "native/src/main.rs",
+            "native/src/control.rs",
+            "native/src/http.rs",
+            "native/src/sim.rs",
+            "native/src/vision.rs",
         )
         for relative in paths:
             with self.subTest(path=relative):
-                self.assertTrue((root/relative).read_text(encoding="utf8").isascii())
-        html = (root/"sim/index.html").read_text(encoding="utf8")
-        html = re.sub(r"(<textarea\b[^>]*>).*?(</textarea>)", r"\1USER_TASK\2", html,
-                      flags=re.DOTALL)
+                self.assertTrue((root / relative).read_text(encoding="utf8").isascii())
+        html = (root / "sim/index.html").read_text(encoding="utf8")
+        html = re.sub(
+            r"(<textarea\b[^>]*>).*?(</textarea>)",
+            r"\1USER_TASK\2",
+            html,
+            flags=re.DOTALL,
+        )
         self.assertTrue(html.isascii())
 
     def test_summary_is_required_on_thinking_turns(self):
-        ctx = dict(current_image_id=2, capabilities={"observe": True}, summary_required=True)
-        reply = dict(localized=True, observation="No change", action={"type":"observe"},
-                     plan=dict(global_plan="Go", current_state="Here", remaining_plan="Wait"))
+        ctx = dict(
+            current_image_id=2, capabilities={"observe": True}, summary_required=True
+        )
+        reply = dict(
+            localized=True,
+            observation="No change",
+            action={"type": "observe"},
+            plan=dict(global_plan="Go", current_state="Here", remaining_plan="Wait"),
+        )
         with self.assertRaisesRegex(ValueError, "decision_summary"):
             room.validate_model_reply(reply, ctx, {})
-        report = {k:"Image 1" for k in room.SUMMARY_FIELDS}
+        report = {k: "Image 1" for k in room.SUMMARY_FIELDS}
         room.validate_model_reply(dict(reply, decision_summary=report), ctx, {})
         with self.assertRaises(ValueError):
-            room.check_summary(dict(report, action={"type":"finish"}))
+            room.check_summary(dict(report, action={"type": "finish"}))
 
     def test_task_model_is_initialized_then_updated_only_explicitly(self):
         ctx = {
@@ -285,14 +385,23 @@ class PromptTests(unittest.TestCase):
         }
         route = {"global_plan": "G", "current_state": "S", "remaining_plan": "R"}
         model = {field: f"initial {field}" for field in room.TASK_MODEL_FIELDS}
-        reply = {"localized": True, "observation": "The view is unchanged.", "action": {"type": "observe"},
-                 "plan": route, "task_model": model}
+        reply = {
+            "localized": True,
+            "observation": "The view is unchanged.",
+            "action": {"type": "observe"},
+            "plan": route,
+            "task_model": model,
+        }
         _, _, saved = room.validate_model_reply(reply, ctx)
         self.assertEqual(saved, model)
 
         later_ctx = dict(ctx, current_image_id=2)
-        later = {"localized": True, "observation": "The view is unchanged.", "action": {"type": "observe"},
-                 "plan": route}
+        later = {
+            "localized": True,
+            "observation": "The view is unchanged.",
+            "action": {"type": "observe"},
+            "plan": route,
+        }
         _, _, unchanged = room.validate_model_reply(later, later_ctx, saved)
         self.assertEqual(unchanged, saved)
         later["task_model_update"] = {"constraints_and_unknowns": "New visual evidence"}
@@ -323,14 +432,25 @@ class PromptTests(unittest.TestCase):
         mission = room.Mission.__new__(room.Mission)
         mission.folder, mission.task = Path(tempfile.mkdtemp()), "Reach the box"
         mission.uncertain = False
-        mission.progress, mission.route, mission.previous = room.Progress(), None, {"type": "move_to"}
+        mission.progress, mission.route, mission.previous = (
+            room.Progress(),
+            None,
+            {"type": "move_to"},
+        )
         mission.events, mission.images, mission.references = [], [], []
         mission.task_model = {field: "fixed fact" for field in room.TASK_MODEL_FIELDS}
-        mission.motion_feedback, mission.last_frame_received = {"tracking_steps": 9}, 1.0
+        mission.motion_feedback, mission.last_frame_received = (
+            {"tracking_steps": 9},
+            1.0,
+        )
         mission.last_review = 0
         mission.log, mission.request = Mock(), Mock()
         with patch("agent.room.time.monotonic", return_value=2.25):
-            mission.plan(base64.b64encode(frame.getvalue()), "累计进度不足", {"seq": 42, "age": 30})
+            mission.plan(
+                base64.b64encode(frame.getvalue()),
+                "累计进度不足",
+                {"seq": 42, "age": 30},
+            )
         event = mission.ctx["history"][0]
         self.assertEqual(event["dt_since_previous_s"], 1.25)
         self.assertEqual(event["board_frame_seq"], 42)
@@ -339,28 +459,58 @@ class PromptTests(unittest.TestCase):
 
     def test_flow_feedback_is_bound_to_matching_move_and_frame(self):
         state = dict(
-            active=False, steps=12, valid=15, xy=[3.0, 55.0], dot=[340, 210],
-            turn=None, wheels=[1500] * 4, age=40,
-            ground_flow=dict(source_seq=42, last_valid_seq=61, forward_cm=8.5,
-                             right_cm=-1.2, yaw_right_deg=2.0, latest_valid=True))
+            active=False,
+            steps=12,
+            valid=15,
+            xy=[3.0, 55.0],
+            dot=[340, 210],
+            turn=None,
+            wheels=[1500] * 4,
+            age=40,
+            ground_flow=dict(
+                source_seq=42,
+                last_valid_seq=61,
+                forward_cm=8.5,
+                right_cm=-1.2,
+                yaw_right_deg=2.0,
+                latest_valid=True,
+            ),
+        )
         move = dict(type="move_to", image_id=7, point_pct=[45.0, 70.0])
         state["ground_flow"]["selected_point"] = dict(
-            pixel_xy=[288.0, 336.0], ground_cm_xy=[1.5, 51.2])
+            pixel_xy=[288.0, 336.0], ground_cm_xy=[1.5, 51.2]
+        )
         feedback = room.Mission.feedback(state, "Stopped", move, 42)
         self.assertEqual(feedback["ground_flow"]["forward_cm"], 8.5)
         self.assertEqual(feedback["active_target_pixel"], [340, 210])
         self.assertEqual(feedback["active_target_ground_cm"], [3.0, 55.0])
-        self.assertEqual(feedback["selected_point"], dict(
-            image_id=7, percent_xy=[45.0, 70.0],
-            pixel_xy=[288.0, 336.0], ground_cm_xy=[1.5, 51.2]))
+        self.assertEqual(
+            feedback["selected_point"],
+            dict(
+                image_id=7,
+                percent_xy=[45.0, 70.0],
+                pixel_xy=[288.0, 336.0],
+                ground_cm_xy=[1.5, 51.2],
+            ),
+        )
         self.assertEqual(room.pixels([45.0, 70.0], (640, 480)), [288.0, 336.0])
         self.assertEqual(room.pixels([45.0, 70.0], (640, 360)), [288.0, 252.0])
-        self.assertIsNone(room.Mission.feedback(state, "Stopped", move, 43)["ground_flow"])
-        self.assertIsNone(room.Mission.feedback(state, "Stopped", move, 43)["selected_point"])
-        self.assertIsNone(room.Mission.feedback(
-            state, "Observation only", dict(type="observe"), None)["ground_flow"])
-        self.assertIsNone(room.Mission.feedback(
-            state, "Turn ended", dict(type="rotate_right"), None)["ground_flow"])
+        self.assertIsNone(
+            room.Mission.feedback(state, "Stopped", move, 43)["ground_flow"]
+        )
+        self.assertIsNone(
+            room.Mission.feedback(state, "Stopped", move, 43)["selected_point"]
+        )
+        self.assertIsNone(
+            room.Mission.feedback(
+                state, "Observation only", dict(type="observe"), None
+            )["ground_flow"]
+        )
+        self.assertIsNone(
+            room.Mission.feedback(state, "Turn ended", dict(type="rotate_right"), None)[
+                "ground_flow"
+            ]
+        )
 
     def test_cloud_thinking_and_retry_budgets(self):
         class Response:
@@ -376,7 +526,10 @@ class PromptTests(unittest.TestCase):
         ctx, calls, timeouts = {}, [], []
 
         def capture(request, timeout):
-            self.assertEqual(request.full_url, "https://infermesh-api.jinan.opencomputing.cn/v1/chat/completions")
+            self.assertEqual(
+                request.full_url,
+                "https://infermesh-api.jinan.opencomputing.cn/v1/chat/completions",
+            )
             timeouts.append(timeout)
             calls.append(json.loads(request.data))
             return Response()
@@ -391,8 +544,15 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(timeouts, [None])
         self.assertEqual(calls[0]["model"], "DeepSeek/DeepSeek-V4.1-Flash")
         with patch.object(runtime.INFERMESH, "open", capture):
-            runtime.cloud("test-key", ctx, [], layout=lambda *_: [], executor="qwen",
-                          thinking={"type":"disabled"}, max_tokens=2048)
+            runtime.cloud(
+                "test-key",
+                ctx,
+                [],
+                layout=lambda *_: [],
+                executor="qwen",
+                thinking={"type": "disabled"},
+                max_tokens=2048,
+            )
         self.assertEqual(calls[1]["model"], "Qwen/Qwen4-35B-A3B")
         self.assertEqual(calls[1]["chat_template_kwargs"], {"enable_thinking": False})
         self.assertNotIn("thinking", calls[1])
@@ -417,20 +577,33 @@ class PromptTests(unittest.TestCase):
         m.log, m.request = Mock(), Mock()
         m.plan(base64.b64encode(buffer.getvalue()), "累计进度不足")
         self.assertEqual(m.ctx["event"], "Insufficient cumulative progress")
-        self.assertEqual(m.ctx["history"][0]["event"], "Insufficient cumulative progress")
-        self.assertEqual(m.ctx["progress"]["last_move_result"], "Insufficient cumulative progress")
+        self.assertEqual(
+            m.ctx["history"][0]["event"], "Insufficient cumulative progress"
+        )
+        self.assertEqual(
+            m.ctx["progress"]["last_move_result"], "Insufficient cumulative progress"
+        )
 
     def test_first_frame_submits_initial_request(self):
         buffer = io.BytesIO()
         self.frame.save(buffer, "JPEG")
-        with tempfile.TemporaryDirectory() as folder, patch(
-                "agent.room.tempfile.mkdtemp", return_value=folder), patch(
-                "agent.room.cloud", return_value={}) as cloud:
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("agent.room.tempfile.mkdtemp", return_value=folder),
+            patch("agent.room.cloud", return_value={}) as cloud,
+        ):
             m = room.Mission(None)
             self.addCleanup(m.pool.shutdown)
             state = dict(active=False, seq=1)
-            m.step(dict(startAgent=True, session="test", task="Navigate",
-                        jpg=base64.b64encode(buffer.getvalue())), state)
+            m.step(
+                dict(
+                    startAgent=True,
+                    session="test",
+                    task="Navigate",
+                    jpg=base64.b64encode(buffer.getvalue()),
+                ),
+                state,
+            )
             self.assertEqual(state["agent"]["phase"], "Deciding")
             m.future.result(timeout=2)
             cloud.assert_called_once()
@@ -441,36 +614,64 @@ class PromptTests(unittest.TestCase):
         p = dict(consecutive_rotations=3, possible_view_revisit=[], stalled_moves=0)
         self.assertTrue(room.review_trigger(p, 4, 0))
         self.assertIsNone(room.review_trigger(p, 5, 4))
-        self.assertTrue(room.review_trigger(dict(p, consecutive_rotations=0, stalled_moves=2), 7, 4))
+        self.assertTrue(
+            room.review_trigger(dict(p, consecutive_rotations=0, stalled_moves=2), 7, 4)
+        )
         m = room.Mission.__new__(room.Mission)
         m.pool, m.task_model = Mock(), {}
         m.key, m.frames, m.dialogue = None, [], []
-        m.ctx = dict(route_review="Repeated turns", current_image_id=4, history=[{"image_id":4}])
+        m.ctx = dict(
+            route_review="Repeated turns", current_image_id=4, history=[{"image_id": 4}]
+        )
         m.folder = Path(".")
         m.task, m.log = "Navigate", Mock()
         m.request()
         self.assertEqual(m.pool.submit.call_args.kwargs["system"], room.REVIEW)
-        self.assertIn(m.folder/"0004.png", m.pending_parts)
+        self.assertIn(m.folder / "0004.png", m.pending_parts)
 
     def test_fast_pass_can_request_thinking_once_without_motion(self):
         buf = io.BytesIO()
         self.frame.save(buf, "JPEG")
-        data = dict(startAgent=True, session="test", task="Navigate",
-                    jpg=base64.b64encode(buf.getvalue()))
+        data = dict(
+            startAgent=True,
+            session="test",
+            task="Navigate",
+            jpg=base64.b64encode(buf.getvalue()),
+        )
         state = dict(active=False, seq=1)
         report = {k: "Image 1" for k in room.SUMMARY_FIELDS}
+
         def response(kind, **fields):
-            reply = dict(localized=True, observation="Same chair in images 1 and 2?",
-                         action=dict(type=kind), plan=dict(global_plan="Go",
-                         current_state="Stopped", remaining_plan="None" if kind == "finish" else "Check"), **fields)
+            reply = dict(
+                localized=True,
+                observation="Same chair in images 1 and 2?",
+                action=dict(type=kind),
+                plan=dict(
+                    global_plan="Go",
+                    current_state="Stopped",
+                    remaining_plan="None" if kind == "finish" else "Check",
+                ),
+                **fields,
+            )
             return dict(choices=[dict(message=dict(content=json.dumps(reply)))])
-        with tempfile.TemporaryDirectory() as folder, patch(
-                "agent.room.tempfile.mkdtemp", return_value=folder), patch(
-                "agent.room.cloud", side_effect=[
-                    response("observe", decision_summary=report, task_model={k:"fact" for k in room.TASK_MODEL_FIELDS}),
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("agent.room.tempfile.mkdtemp", return_value=folder),
+            patch(
+                "agent.room.cloud",
+                side_effect=[
+                    response(
+                        "observe",
+                        decision_summary=report,
+                        task_model={k: "fact" for k in room.TASK_MODEL_FIELDS},
+                    ),
                     response("request_analysis"),
                     dict(choices=[dict(message=dict(content=json.dumps(report)))]),
-                    response("finish", decision_summary=report)]) as cloud:
+                    response("finish", decision_summary=report),
+                ],
+            ) as cloud,
+        ):
             m = room.Mission(None)
             self.addCleanup(m.pool.shutdown)
             for _ in range(4):
@@ -481,11 +682,21 @@ class PromptTests(unittest.TestCase):
             self.assertEqual(independent.kwargs["system"], room.REVIEW)
             parts, answer = independent.args[1]["_dialogue"][0]
             self.assertIsNone(answer)
-            self.assertEqual(parts, [*room.mission_prefix("Navigate"), room.visual_frame(m.events[0]), m.folder/"0001.png",
-                                     room.visual_frame(m.events[1]), m.folder/"0002.png"])
+            self.assertEqual(
+                parts,
+                [
+                    *room.mission_prefix("Navigate"),
+                    room.visual_frame(m.events[0]),
+                    m.folder / "0001.png",
+                    room.visual_frame(m.events[1]),
+                    m.folder / "0002.png",
+                ],
+            )
             self.assertEqual(deep.args[1]["independent_review"], report)
             self.assertTrue(deep.args[1]["summary_required"])
-            self.assertEqual(initial.args[1]["reply_guide"], room.REPLY_GUIDES["initial"])
+            self.assertEqual(
+                initial.args[1]["reply_guide"], room.REPLY_GUIDES["initial"]
+            )
             self.assertEqual(fast.args[1]["reply_guide"], room.REPLY_GUIDES["routine"])
             self.assertEqual(deep.args[1]["reply_guide"], room.REPLY_GUIDES["review"])
             self.assertTrue(deep.args[1]["state_update_required"])
@@ -493,21 +704,36 @@ class PromptTests(unittest.TestCase):
             self.assertNotIn("request_analysis", initial.args[1]["capabilities"])
             self.assertTrue(fast.args[1]["capabilities"]["request_analysis"])
             self.assertNotIn("request_analysis", deep.args[1]["capabilities"])
-            self.assertTrue(all("thinking" not in call.kwargs for call in cloud.call_args_list))
-            messages = [runtime.dialogue_messages(room.PROMPT, call.args[1]["_dialogue"])
-                        for call in (initial, fast, deep)]
+            self.assertTrue(
+                all("thinking" not in call.kwargs for call in cloud.call_args_list)
+            )
+            messages = [
+                runtime.dialogue_messages(room.PROMPT, call.args[1]["_dialogue"])
+                for call in (initial, fast, deep)
+            ]
             first, second, third = messages
-            self.assertEqual(second[:len(first)], first)
-            self.assertEqual(third[:len(second)], second)
-            self.assertEqual([m["role"] for m in third],
-                             ["system", "user", "assistant", "user", "assistant", "user"])
-            self.assertEqual(json.loads(third[4]["content"])["action"]["type"], "request_analysis")
+            self.assertEqual(second[: len(first)], first)
+            self.assertEqual(third[: len(second)], second)
+            self.assertEqual(
+                [m["role"] for m in third],
+                ["system", "user", "assistant", "user", "assistant", "user"],
+            )
+            self.assertEqual(
+                json.loads(third[4]["content"])["action"]["type"], "request_analysis"
+            )
             self.assertEqual(json.dumps(third).count("data:image/png"), 5)
-            self.assertEqual(json.dumps(third).count("vehicle_reference"), 4)  # system and prefix
+            self.assertEqual(
+                json.dumps(third).count("vehicle_reference"), 4
+            )  # system and prefix
             content = first[1]["content"]
             self.assertIn("vehicle_reference", json.loads(content[1]["text"]))
             for i, name in enumerate(("camera", "top", "side")):
-                self.assertEqual(content[2+2*i], runtime.image_part(Path(room.__file__).with_name(f"vehicle_{name}.png")))
+                self.assertEqual(
+                    content[2 + 2 * i],
+                    runtime.image_part(
+                        Path(room.__file__).with_name(f"vehicle_{name}.png")
+                    ),
+                )
             self.assertEqual(json.loads(content[7]["text"])["image_id"], 1)
             self.assertEqual(fast.args[2], deep.args[2])
             self.assertEqual(m.previous["type"], "observe")
@@ -520,22 +746,41 @@ class PromptTests(unittest.TestCase):
     def test_recovery_retry_and_disputed_turn_stay_stopped(self):
         buf = io.BytesIO()
         self.frame.save(buf, "JPEG")
-        data = dict(startAgent=True, session="test", task="Check the shelf",
-                    jpg=base64.b64encode(buf.getvalue()))
+        data = dict(
+            startAgent=True,
+            session="test",
+            task="Check the shelf",
+            jpg=base64.b64encode(buf.getvalue()),
+        )
         state = dict(active=False, seq=1)
         first = room.REPLY_GUIDES["initial"]["example"]
         turn = room.REPLY_GUIDES["recovery"]["turn_example"]
-        bad = dict(localized=False, plan_update={"current_state": "Lost"},
-                   action=dict(type="move_to", image_id=2, point_pct=[50, 70]))
-        doubtful = dict(turn, turn_clearance=dict(sides="Clear aisle", rear="Rear sweep UNVERIFIED."))
+        bad = dict(
+            localized=False,
+            plan_update={"current_state": "Lost"},
+            action=dict(type="move_to", image_id=2, point_pct=[50, 70]),
+        )
+        doubtful = dict(
+            turn,
+            turn_clearance=dict(sides="Clear aisle", rear="Rear sweep UNVERIFIED."),
+        )
         stopped = room.REPLY_GUIDES["recovery"]["stopped_example"]
         review = room.REPLY_GUIDES["review"]["example"]
-        analysis = dict(action=dict(type="request_analysis"), observation="Compare images 1 and 2.")
+        analysis = dict(
+            action=dict(type="request_analysis"), observation="Compare images 1 and 2."
+        )
         replies = [first, bad, doubtful, analysis, review["decision_summary"], review]
-        with tempfile.TemporaryDirectory() as folder, patch(
-                "agent.room.tempfile.mkdtemp", return_value=folder), patch(
-                "agent.room.cloud", side_effect=[
-                    dict(choices=[dict(message=dict(content=json.dumps(r)))]) for r in replies]) as cloud:
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("agent.room.tempfile.mkdtemp", return_value=folder),
+            patch(
+                "agent.room.cloud",
+                side_effect=[
+                    dict(choices=[dict(message=dict(content=json.dumps(r)))])
+                    for r in replies
+                ],
+            ) as cloud,
+        ):
             m = room.Mission(None)
             self.addCleanup(m.pool.shutdown)
             for _ in replies:
@@ -544,10 +789,14 @@ class PromptTests(unittest.TestCase):
                 m.future.result(timeout=2)
             contexts = [call.args[1] for call in cloud.call_args_list]
             self.assertTrue(contexts[2]["recovery_only"])
-            self.assertEqual(contexts[2]["reply_guide"]["recovery"]["stopped_example"], stopped)
+            self.assertEqual(
+                contexts[2]["reply_guide"]["recovery"]["stopped_example"], stopped
+            )
             self.assertNotIn("move_to", contexts[2]["capabilities"])
             self.assertIn("rotate_left", contexts[2]["capabilities"])
-            self.assertEqual(set(contexts[3]["capabilities"]), {"request_analysis", "ask_user"})
+            self.assertEqual(
+                set(contexts[3]["capabilities"]), {"request_analysis", "ask_user"}
+            )
             self.assertEqual(set(contexts[5]["capabilities"]), {"ask_user"})
             self.assertTrue(contexts[5]["recovery_only"])
             self.assertEqual(m.route, first["plan"])
@@ -559,14 +808,21 @@ class PromptTests(unittest.TestCase):
 
     def test_network_timeout_stops_without_retry(self):
         from urllib.error import URLError
+
         buf = io.BytesIO()
         self.frame.save(buf, "JPEG")
-        data = dict(startAgent=True, session="test", task="Navigate",
-                    jpg=base64.b64encode(buf.getvalue()))
+        data = dict(
+            startAgent=True,
+            session="test",
+            task="Navigate",
+            jpg=base64.b64encode(buf.getvalue()),
+        )
         state = dict(active=False, seq=1)
-        with tempfile.TemporaryDirectory() as folder, patch(
-                "agent.room.tempfile.mkdtemp", return_value=folder), patch(
-                "agent.room.cloud", side_effect=URLError(TimeoutError())) as cloud:
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("agent.room.tempfile.mkdtemp", return_value=folder),
+            patch("agent.room.cloud", side_effect=URLError(TimeoutError())) as cloud,
+        ):
             m = room.Mission(None)
             self.addCleanup(m.pool.shutdown)
             for _ in range(2):
@@ -580,18 +836,37 @@ class PromptTests(unittest.TestCase):
     def test_cumulative_corrections_while_stopped(self):
         buf = io.BytesIO()
         self.frame.save(buf, "JPEG")
-        data = dict(startAgent=True, session="test", task="Navigate",
-                    jpg=base64.b64encode(buf.getvalue()))
+        data = dict(
+            startAgent=True,
+            session="test",
+            task="Navigate",
+            jpg=base64.b64encode(buf.getvalue()),
+        )
         state = dict(active=False, seq=1)
-        valid = dict(localized=True, observation="Clear.", decision_summary={k:"Fact" for k in room.SUMMARY_FIELDS}, action=dict(type="finish"),
-                     plan=dict(global_plan="Go", current_state="Here", remaining_plan="None"),
-                     task_model={k: "fact" for k in room.TASK_MODEL_FIELDS})
+        valid = dict(
+            localized=True,
+            observation="Clear.",
+            decision_summary={k: "Fact" for k in room.SUMMARY_FIELDS},
+            action=dict(type="finish"),
+            plan=dict(global_plan="Go", current_state="Here", remaining_plan="None"),
+            task_model={k: "fact" for k in room.TASK_MODEL_FIELDS},
+        )
+
         def response(obj):
             return dict(choices=[dict(message=dict(content=json.dumps(obj)))])
-        with tempfile.TemporaryDirectory() as folder, patch(
-                "agent.room.tempfile.mkdtemp", return_value=folder), patch(
-                "agent.room.cloud", side_effect=[response(dict(valid, task_model={})),
-                response(dict(valid, observation="")), response(valid)]) as cloud:
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("agent.room.tempfile.mkdtemp", return_value=folder),
+            patch(
+                "agent.room.cloud",
+                side_effect=[
+                    response(dict(valid, task_model={})),
+                    response(dict(valid, observation="")),
+                    response(valid),
+                ],
+            ) as cloud,
+        ):
             m = room.Mission(None)
             self.addCleanup(m.pool.shutdown)
             for i in range(4):
@@ -624,26 +899,31 @@ class PromptTests(unittest.TestCase):
                 if i == 7:
                     prefix = parts[:-1]
                 if i == 8:
-                    self.assertEqual(parts[:len(prefix)], prefix)
+                    self.assertEqual(parts[: len(prefix)], prefix)
                     m.references = [2]
                 self.assertNotIn("reminders", m.ctx)
             self.assertEqual(m.ctx["image_ids"], list(range(1, 16)))
             m.previous = dict(type="move_to", image_id=15, point_pct=[45, 70])
-            m.plan(jpg, NO_PROGRESS, motion_feedback=dict(
-                selected_point=dict(pixel_xy=[32, 35]),
-                ground_flow=dict(right_cm=3, forward_cm=4)))
+            m.plan(
+                jpg,
+                NO_PROGRESS,
+                motion_feedback=dict(
+                    selected_point=dict(pixel_xy=[32, 35]),
+                    ground_flow=dict(right_cm=3, forward_cm=4),
+                ),
+            )
             parts = m.turn_parts()
             self.assertEqual(parts[0], {"marked_copy_of_image_id": 15})
             self.assertEqual(parts[1], m.frames[14])
-            self.assertEqual(parts[3], m.folder/"0016.png")
-            failure, = m.ctx["failure_memory"]
+            self.assertEqual(parts[3], m.folder / "0016.png")
+            (failure,) = m.ctx["failure_memory"]
             self.assertEqual(failure["estimated_net_cm"], 5)
             self.assertEqual(failure["status"], "STALLED")
             self.assertTrue(m.ctx["state_update_required"])
             self.assertEqual(failure["result_image_id"], 16)
             with Image.open(m.frames[14]) as marked:
                 self.assertEqual(marked.getpixel((32, 35)), (255, 0, 0))
-            for path in (m.folder/"0015.png", m.frames[-1]):
+            for path in (m.folder / "0015.png", m.frames[-1]):
                 with Image.open(path) as raw:
                     self.assertEqual(raw.getpixel((32, 35)), (0, 0, 0))
             m.previous = dict(type="move_to", image_id=16, point_pct=[45, 70])

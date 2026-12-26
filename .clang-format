@@ -1,0 +1,7 @@
+BasedOnStyle: LLVM
+ColumnLimit: 80
+SortIncludes: Never
+---
+Language: Verilog
+ColumnLimit: 100
+BreakStringLiterals: false

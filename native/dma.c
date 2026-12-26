@@ -56,8 +56,7 @@ static int init_buffers(unsigned input_bytes, unsigned output_bytes) {
   if (regs == MAP_FAILED)
     return -1;
   dev = xrtDeviceOpen(0);
-  if (!dev || buffer_init(&in, input_bytes) ||
-      buffer_init(&out, output_bytes))
+  if (!dev || buffer_init(&in, input_bytes) || buffer_init(&out, output_bytes))
     return -1;
   regs[0] = 4;
   double deadline = now() + .1;
@@ -101,9 +100,7 @@ int *dma_score(const unsigned char *im) {
   return transfer(in.size, out.size);
 }
 #elif defined(VLN_COMPUTE)
-int compute_init(void) {
-  return init_buffers(256 * 1024, 512 * 1024);
-}
+int compute_init(void) { return init_buffers(256 * 1024, 512 * 1024); }
 int compute_run(const void *src, unsigned bytes, void *dst, unsigned expected) {
   if (!dev || !bytes || !expected || bytes > in.size || expected > out.size ||
       bytes % 4 || expected % 8)
@@ -115,9 +112,7 @@ int compute_run(const void *src, unsigned bytes, void *dst, unsigned expected) {
   return 0;
 }
 #else
-int dma_init(void) {
-  return init_buffers(320 * 89 * 4, 316 * 85 * 12);
-}
+int dma_init(void) { return init_buffers(320 * 89 * 4, 316 * 85 * 12); }
 int *dma_tensor(const unsigned char *im) {
   if (!dev && dma_init())
     return NULL;
